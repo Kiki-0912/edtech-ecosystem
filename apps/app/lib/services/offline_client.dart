@@ -249,7 +249,8 @@ class OfflineClient extends http.BaseClient {
     Map<String, dynamic> body,
     String? token,
   ) async {
-    final segments = Uri.parse(path).pathSegments;
+    // Empty segments (a doubled slash) are ignored, as the API's router does.
+    final segments = path.split('/').where((s) => s.isNotEmpty).toList();
     if (path == '/health') {
       return _Result(200, {'status': 'ok', 'mode': 'offline'});
     }

@@ -308,35 +308,35 @@ responses (local demos only; `npm run dev:api` enables it).
 
 ### Deploy the API to Vercel
 
-Vercel supports Fastify with zero configuration. Deploy `apps/api` as its own
-project so Vercel detects `apps/api/src/index.ts` as the function entry point:
+The live API is the Vercel project `edtech-ecosystem-api`
+(https://edutech-ecosystem-api.vercel.app). It is linked to the **repository
+root** with its **Root Directory** set to `apps/api`, so the npm workspace
+(`packages/shared`) is available. `apps/api/vercel.json` runs
+`npm run build:netlify` (an esbuild bundle of the API) and serves every path
+from the function `apps/api/api/index.mjs`. Vercel's zero-config Fastify entry
+is not used: the source has extensionless ESM imports and a TypeScript-only
+workspace package, which Node can't load unbundled. `.vercelignore` keeps the
+upload to the API's workspace.
 
-1. Push this repository to GitHub.
-2. In Vercel, choose **Add New → Project** and import the repository.
-3. Set **Root Directory** to `apps/api`.
-4. Leave **Framework Preset** (Fastify), **Build Command**, **Output
-   Directory**, and **Install Command** at their defaults.
-5. Add these environment variables:
-   - `AUTH_SECRET` — a long random value (for example from
-     `openssl rand -hex 32`); required in production.
-   - `CORS_ORIGIN` — `*` for a demo, or a comma-separated list of the web app and admin console origins.
-   - `NODE_ENV` — `production`.
-   - `DATABASE_URL` — a hosted Postgres connection string (for example a free
-     Neon or Supabase database; append `?sslmode=require` if the provider
-     needs it). Prefer the provider's *pooled* connection string.
-   - `SEED_DEMO_DATA` — `false` for real use (the demo password is public).
-6. Deploy. Vercel routes every request to the single Fastify function.
+Environment variables (Production):
 
-CLI alternative:
+- `DATABASE_URL`: Postgres (Neon from the Vercel Marketplace). Migrations run
+  and an empty database is seeded on start.
+- `AUTH_SECRET`: a long random value (`openssl rand -hex 32`).
+- `CORS_ORIGIN`: `*`, or the web app and admin console origins.
+- `NODE_ENV`: `production`.
+- `SEED_DEMO_DATA`, `SEED_DEMO_PASSWORD`, `SEED_ADMIN_EMAIL`: demo data, with a
+  private password and the admin's email.
+- `BLOB_READ_WRITE_TOKEN`: added by `vercel blob create-store … --access
+  public`; enables teachers' file uploads.
 
-```powershell
-cd apps/api
-npx vercel link
-npx vercel env add AUTH_SECRET production
-npx vercel env add CORS_ORIGIN production
-npx vercel env add DATABASE_URL production
-npx vercel --prod
+```bash
+vercel link --project edtech-ecosystem-api   # from the repository root
+vercel deploy --prod
 ```
+
+Release builds of the app (APK and web) call this API unless built with
+`--dart-define=API_BASE_URL=...`.
 
 Test the deployment:
 
