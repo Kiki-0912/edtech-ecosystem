@@ -22,6 +22,12 @@ export function parseCorsOrigin(value: string | undefined): string | string[] {
   return origins.includes("*") ? "*" : origins;
 }
 
+/** MATERIAL_MAX_UPLOAD_MB as a positive number of megabytes (default 200). */
+export function parseUploadLimitMb(value: string | undefined): number {
+  const parsed = Number(value?.trim());
+  return value?.trim() && Number.isFinite(parsed) && parsed > 0 ? parsed : 200;
+}
+
 /** Local-only signing secret used when AUTH_SECRET is unset. Never valid in production. */
 export const DEV_AUTH_SECRET = "edtech-dev-secret-change-me";
 
@@ -96,5 +102,15 @@ export const config = {
   // phone). Off unless SMS_DEV_ECHO=true; `npm run dev:api` turns it on.
   get smsDevEcho(): boolean {
     return readEnv("SMS_DEV_ECHO") === "true";
+  },
+  // Vercel Blob read-write token (`vercel_blob_rw_<storeId>_<secret>`) used to
+  // mint short-lived client upload tokens for teaching materials. Unset = file
+  // uploads are disabled (links still work).
+  get blobReadWriteToken(): string | null {
+    return readEnv("BLOB_READ_WRITE_TOKEN")?.trim() || null;
+  },
+  // Largest teaching-material upload, from MATERIAL_MAX_UPLOAD_MB (default 200).
+  get materialMaxUploadBytes(): number {
+    return parseUploadLimitMb(readEnv("MATERIAL_MAX_UPLOAD_MB")) * 1024 * 1024;
   },
 };

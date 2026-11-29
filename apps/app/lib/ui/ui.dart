@@ -9,3 +9,4 @@ export 'package:edtech_app/ui/components/feedback.dart';
 export 'package:edtech_app/ui/components/inputs.dart';
 export 'package:edtech_app/ui/components/layout.dart';
 export 'package:edtech_app/ui/tokens.dart';
+export 'package:edtech_app/ui/components/student_dnd.dart';

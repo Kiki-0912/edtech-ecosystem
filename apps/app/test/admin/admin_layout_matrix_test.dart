@@ -8,7 +8,10 @@ import 'package:edtech_app/screens/attendance/attendance_mark_screen.dart';
 import 'package:edtech_app/screens/attendance/attendance_screen.dart';
 import 'package:edtech_app/screens/calendar/calendar_screen.dart';
 import 'package:edtech_app/screens/departments/departments_screen.dart';
+import 'package:edtech_app/screens/materials/materials_screen.dart';
 import 'package:edtech_app/screens/notes/notes_screen.dart';
+import 'package:edtech_app/screens/sections/department_structure_screen.dart';
+import 'package:edtech_app/screens/sections/sections_screen.dart';
 import 'package:edtech_app/theme_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -24,6 +27,10 @@ final Map<String, Widget Function()> adminScreens = {
   'users': () => const AdminUsersScreen(),
   'courses': () => const AdminCoursesScreen(),
   'departments': () => const DepartmentsScreen(),
+  'sections': () => const SectionsScreen(),
+  'department-structure': () =>
+      const DepartmentStructureScreen(initialDepartmentId: 'dept-cit'),
+  'videos': () => const MaterialsScreen(),
   'calendar': () => const CalendarScreen(),
   'attendance': () => const AttendanceScreen(),
   'attendance-mark': () => const AttendanceMarkScreen(),

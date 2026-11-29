@@ -11,6 +11,8 @@ import 'package:edtech_app/models/chat_message.dart';
 import 'package:edtech_app/models/college.dart';
 import 'package:edtech_app/models/course.dart';
 import 'package:edtech_app/models/effort_report.dart';
+import 'package:edtech_app/models/material.dart';
+import 'package:edtech_app/models/section.dart';
 import 'package:edtech_app/models/submission.dart';
 import 'package:edtech_app/services/offline_client.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
@@ -1145,5 +1147,231 @@ class ApiService {
   Future<AdminOverview> adminOverview() async {
     final data = await _admin('GET', '/overview');
     return AdminOverview.fromJson(data as Map<String, dynamic>);
+  }
+
+  /* ============================================
+     SECTIONS, PLACEMENTS AND TEACHING MATERIALS
+     Every method throws ApiException on API errors (screens show them).
+     ============================================ */
+
+  Future<Object?> _v1(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+  }) async {
+    final uri = Uri.parse('${AppConfig.apiBaseUrl}/api/v1$path')
+        .replace(queryParameters: (query?.isEmpty ?? true) ? null : query);
+    final request = http.Request(method, uri)
+      ..headers.addAll(_authHeaders(json: body != null));
+    if (body != null) request.body = jsonEncode(body);
+    final streamed =
+        await _client.send(request).timeout(const Duration(seconds: 15));
+    final response = await http.Response.fromStream(streamed);
+    _throwOnError(response);
+    return (jsonDecode(response.body) as Map<String, dynamic>)['data'];
+  }
+
+  /// `GET /departments/:id/structure`: years, sections and placed students.
+  Future<DepartmentStructure> getDepartmentStructure(
+      String departmentId) async {
+    final data = await _v1('GET', '/departments/$departmentId/structure');
+    return DepartmentStructure.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `POST /departments/:id/sections` (admin).
+  Future<Section> createSection({
+    required String departmentId,
+    required int year,
+    required String name,
+    List<String>? teacherIds,
+  }) async {
+    final data =
+        await _v1('POST', '/departments/$departmentId/sections', body: {
+      'year': year,
+      'name': name,
+      if (teacherIds != null) 'teacherIds': teacherIds,
+    });
+    return Section.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `PATCH /sections/:id` (admin). Only the given fields are sent.
+  Future<Section> updateSection(
+    String id, {
+    String? name,
+    int? year,
+    List<String>? teacherIds,
+  }) async {
+    final data = await _v1('PATCH', '/sections/$id', body: {
+      if (name != null) 'name': name,
+      if (year != null) 'year': year,
+      if (teacherIds != null) 'teacherIds': teacherIds,
+    });
+    return Section.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `DELETE /sections/:id` (admin). Its students stay in their year.
+  Future<void> deleteSection(String id) async {
+    await _v1('DELETE', '/sections/$id');
+  }
+
+  /// `GET /sections`: all (admin), assigned (teacher) or placed (student).
+  Future<List<Section>> getSections() async {
+    final data = await _v1('GET', '/sections');
+    return (data as List<dynamic>)
+        .map((e) => Section.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// `GET /sections/:id/students` (admin or an assigned teacher).
+  Future<List<SectionStudent>> getSectionStudents(String sectionId) async {
+    final data = await _v1('GET', '/sections/$sectionId/students');
+    return (data as List<dynamic>)
+        .map((e) => SectionStudent.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// `PUT /students/:id/placement` (admin): place a student in a department,
+  /// year and section, optionally moving them out of [StudentPlacement.fromDepartmentId].
+  Future<SectionStudent> setStudentPlacement(
+      String studentId, StudentPlacement placement) async {
+    final data = await _v1('PUT', '/students/$studentId/placement',
+        body: placement.toJson());
+    return SectionStudent.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `GET /materials?courseId=&sectionId=`: newest first, visible ones only.
+  Future<List<TeachingMaterial>> getMaterials(
+      {String? courseId, String? sectionId}) async {
+    final data = await _v1('GET', '/materials', query: {
+      if (courseId != null) 'courseId': courseId,
+      if (sectionId != null) 'sectionId': sectionId,
+    });
+    return (data as List<dynamic>)
+        .map((e) => TeachingMaterial.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// `POST /materials`. Exactly one of [courseId] / [sectionId].
+  Future<TeachingMaterial> createMaterial({
+    required String title,
+    String description = '',
+    required String kind,
+    required String source,
+    required String url,
+    String? fileName,
+    String? contentType,
+    int? sizeBytes,
+    String? courseId,
+    String? sectionId,
+  }) async {
+    final data = await _v1('POST', '/materials', body: {
+      'title': title,
+      'description': description,
+      'kind': kind,
+      'source': source,
+      'url': url,
+      if (fileName != null) 'fileName': fileName,
+      if (contentType != null) 'contentType': contentType,
+      if (sizeBytes != null) 'sizeBytes': sizeBytes,
+      if (courseId != null) 'courseId': courseId,
+      if (sectionId != null) 'sectionId': sectionId,
+    });
+    return TeachingMaterial.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `PATCH /materials/:id` (owner or admin).
+  Future<TeachingMaterial> updateMaterial(String id,
+      {String? title, String? description}) async {
+    final data = await _v1('PATCH', '/materials/$id', body: {
+      if (title != null) 'title': title,
+      if (description != null) 'description': description,
+    });
+    return TeachingMaterial.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `DELETE /materials/:id` (owner or admin).
+  Future<void> deleteMaterial(String id) async {
+    await _v1('DELETE', '/materials/$id');
+  }
+
+  /// `GET /materials/uploads/config`. Never enabled offline.
+  Future<UploadConfig> getUploadConfig() async {
+    final data = await _v1('GET', '/materials/uploads/config');
+    return UploadConfig.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// `POST /materials/uploads`: a short-lived ticket to PUT one file.
+  Future<UploadTicket> requestUpload({
+    required String fileName,
+    required String contentType,
+    required int sizeBytes,
+    String? courseId,
+    String? sectionId,
+  }) async {
+    final data = await _v1('POST', '/materials/uploads', body: {
+      'fileName': fileName,
+      'contentType': contentType,
+      'sizeBytes': sizeBytes,
+      if (courseId != null) 'courseId': courseId,
+      if (sectionId != null) 'sectionId': sectionId,
+    });
+    return UploadTicket.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Streams [bytes] ([length] in total) to the ticket's upload URL with the
+  /// ticket's headers, reporting progress 0..1, and returns the stored file's
+  /// public `url` from the JSON response. Goes straight to the storage host
+  /// (never the offline fake), so it only works online.
+  Future<String> putUpload(
+    UploadTicket ticket,
+    Stream<List<int>> bytes, {
+    required int length,
+    void Function(double progress)? onProgress,
+  }) async {
+    final request =
+        http.StreamedRequest(ticket.method, Uri.parse(ticket.uploadUrl))
+          ..headers.addAll(ticket.headers)
+          ..contentLength = length;
+    var sent = 0;
+    onProgress?.call(0);
+    // Feed the body while the request is in flight.
+    final pump = () async {
+      try {
+        await for (final chunk in bytes) {
+          request.sink.add(chunk);
+          sent += chunk.length;
+          if (length > 0) onProgress?.call((sent / length).clamp(0, 1));
+        }
+      } finally {
+        await request.sink.close();
+      }
+    }();
+    final client = httpClientOverride ?? _httpClient;
+    final results = await Future.wait<Object?>([client.send(request), pump]);
+    final streamed = results.first as http.StreamedResponse;
+    final response = await http.Response.fromStream(streamed);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      // Not our API: a storage 401/403 must not sign the user out, so this
+      // skips _throwOnError's onUnauthorized hook.
+      var message = 'The upload failed (${response.statusCode}).';
+      try {
+        final error = (jsonDecode(response.body) as Map)['error'];
+        if (error is Map && error['message'] is String) {
+          message = 'The upload failed: ${error['message']}';
+        }
+      } catch (_) {
+        // Non-JSON error body: keep the generic message.
+      }
+      throw ApiException(response.statusCode, message, code: 'UPLOAD_FAILED');
+    }
+    final decoded = jsonDecode(response.body);
+    final url = decoded is Map ? decoded['url'] : null;
+    if (url is! String || url.isEmpty) {
+      throw ApiException(response.statusCode,
+          'The upload finished but the storage service sent no file URL.');
+    }
+    onProgress?.call(1);
+    return url;
   }
 }

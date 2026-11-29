@@ -9,6 +9,7 @@ import 'package:edtech_app/screens/calendar/calendar_screen.dart';
 import 'package:edtech_app/screens/departments/departments_screen.dart';
 import 'package:edtech_app/screens/notes/notes_screen.dart';
 import 'package:edtech_app/ui/ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -449,6 +450,62 @@ void main() {
         'studentIds': ['u-student-2'],
       });
       expect(find.text('Roster saved'), findsOneWidget);
+    });
+
+    void secondCourse(FakeAdminApi api) => api.courses.add({
+          'id': 'c-002',
+          'title': 'Data Structures',
+          'code': 'CS 210',
+          'term': 'Fall 2026',
+          'teacherId': 'u-teacher-1',
+          'studentIds': <String>[],
+          'assignmentCount': 0,
+          'createdAt': '2026-08-20T00:00:00.000Z',
+        });
+
+    testWidgets('drags a student from one roster onto another course',
+        (tester) async {
+      final api =
+          await _pump(tester, const AdminCoursesScreen(), setup: secondCourse);
+      final chip = find.descendant(
+          of: find.byKey(const Key('course-student-c-001-u-student-1')),
+          matching: find.byType(StudentDragChip));
+      final target = find.byKey(const Key('course-drop-c-002'));
+      final gesture = await tester.startGesture(tester.getCenter(chip),
+          kind: PointerDeviceKind.mouse);
+      await gesture.moveBy(const Offset(12, 12));
+      await tester.pump();
+      await gesture.moveTo(tester.getCenter(target));
+      await tester.pump();
+      await gesture.up();
+      await settle(tester);
+
+      final puts = api.adminCalls.where((c) => c.startsWith('PUT')).toList();
+      // Added to the target first, then removed from the source.
+      expect(puts, [
+        'PUT /admin/courses/c-002/students',
+        'PUT /admin/courses/c-001/students',
+      ]);
+      expect(api.lastBody('PUT', '/admin/courses/c-002/students'), {
+        'studentIds': ['u-student-1'],
+      });
+      expect(api.lastBody('PUT', '/admin/courses/c-001/students'), {
+        'studentIds': <String>[],
+      });
+      expect(find.text('Moved Aeliya to CS 210'), findsOneWidget);
+    });
+
+    testWidgets('moves a student between rosters with the menu',
+        (tester) async {
+      final api =
+          await _pump(tester, const AdminCoursesScreen(), setup: secondCourse);
+      await pickMenu(tester, 'student-move-u-student-1', 'move-target-c-002');
+      expect(api.lastBody('PUT', '/admin/courses/c-002/students'), {
+        'studentIds': ['u-student-1'],
+      });
+      expect(api.lastBody('PUT', '/admin/courses/c-001/students'), {
+        'studentIds': <String>[],
+      });
     });
 
     testWidgets('deletes a course after confirming', (tester) async {

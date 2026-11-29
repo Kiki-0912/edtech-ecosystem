@@ -12,8 +12,12 @@ import 'package:edtech_app/screens/courses/courses_screen.dart';
 import 'package:edtech_app/screens/departments/departments_screen.dart';
 import 'package:edtech_app/screens/home/home_screen.dart';
 import 'package:edtech_app/screens/integrity/integrity_screen.dart';
+import 'package:edtech_app/screens/materials/materials_screen.dart';
 import 'package:edtech_app/screens/notes/notes_screen.dart';
 import 'package:edtech_app/screens/profile/profile_screen.dart';
+import 'package:edtech_app/screens/sections/department_structure_screen.dart';
+import 'package:edtech_app/screens/sections/section_detail_screen.dart';
+import 'package:edtech_app/screens/sections/sections_screen.dart';
 import 'package:edtech_app/screens/students/students_screen.dart';
 import 'package:edtech_app/shell/app_shell.dart';
 import 'package:edtech_app/shell/destinations.dart' as d;
@@ -124,6 +128,13 @@ GoRouter buildRouter(AuthProvider auth) {
             _tab(d.departments, () => const DepartmentsScreen()),
           ]),
           StatefulShellBranch(routes: [
+            _tab(d.sections, () => const SectionsScreen(),
+                routes: sectionRoutes()),
+          ]),
+          StatefulShellBranch(routes: [
+            _tab(d.videos, () => const MaterialsScreen()),
+          ]),
+          StatefulShellBranch(routes: [
             _tab(d.notes, () => const NotesScreen()),
           ]),
           StatefulShellBranch(routes: [
@@ -134,3 +145,22 @@ GoRouter buildRouter(AuthProvider auth) {
     ],
   );
 }
+
+/// Under `/sections` (main app and admin console): the department structure
+/// board (`structure?department=<id>`) and one section's page.
+List<RouteBase> sectionRoutes() => [
+      GoRoute(
+        path: 'structure',
+        builder: (_, state) => DepartmentStructureScreen(
+          key: ValueKey(state.uri.queryParameters['department']),
+          initialDepartmentId: state.uri.queryParameters['department'],
+        ),
+      ),
+      GoRoute(
+        path: ':sectionId',
+        builder: (_, state) => SectionDetailScreen(
+          key: ValueKey(state.pathParameters['sectionId']),
+          sectionId: state.pathParameters['sectionId']!,
+        ),
+      ),
+    ];

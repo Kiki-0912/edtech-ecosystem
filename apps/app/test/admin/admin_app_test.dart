@@ -295,6 +295,8 @@ void main() {
       'users': 'users-add',
       'courses': 'courses-add',
       'departments': 'department-add',
+      'sections': 'sections-structure',
+      'videos': 'material-add',
       'calendar': 'calendar-add',
       'attendance': 'attendance-mark',
       'notes': 'notes-search',

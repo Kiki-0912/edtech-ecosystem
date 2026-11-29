@@ -51,6 +51,20 @@ const adminDepartments = AdminDestination(
   icon: Icons.account_tree_outlined,
   selectedIcon: Icons.account_tree_rounded,
 );
+const adminSections = AdminDestination(
+  id: 'sections',
+  label: 'Sections',
+  path: '/sections',
+  icon: Icons.groups_2_outlined,
+  selectedIcon: Icons.groups_2_rounded,
+);
+const adminVideos = AdminDestination(
+  id: 'videos',
+  label: 'Videos',
+  path: '/videos',
+  icon: Icons.video_library_outlined,
+  selectedIcon: Icons.video_library_rounded,
+);
 const adminCalendar = AdminDestination(
   id: 'calendar',
   label: 'Calendar',
@@ -94,6 +108,8 @@ const List<AdminDestination> kAdminDestinations = [
   adminUsers,
   adminCourses,
   adminDepartments,
+  adminSections,
+  adminVideos,
   adminCalendar,
   adminAttendance,
   adminNotes,

@@ -260,6 +260,157 @@ export interface StudentDepartment {
   departmentId: string;
   enrolledAt: string;
   enrolledBy: string;
+  /** Year of study in the department (1..years), or null when not placed yet. */
+  year: number | null;
+  /** The section within that year, or null ("unassigned"). */
+  sectionId: string | null;
+}
+
+/* ============================================
+   Sections (per department + year) and placements
+   ============================================ */
+
+/**
+ * A class section of one department year, e.g. "CIT · Year 1 · Section A".
+ * A department lasts `max(1, ceil(durationMonths / 12))` years.
+ */
+export interface Section {
+  id: string;
+  departmentId: string;
+  departmentName: string;
+  departmentCode: string;
+  year: number;
+  name: string;
+  /** Teachers assigned to the section. */
+  teacherIds: string[];
+  studentCount: number;
+  createdAt: string;
+}
+
+/** A student's placement in one department (one per student + department). */
+export interface SectionStudent {
+  id: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  departmentId: string;
+  year: number | null;
+  sectionId: string | null;
+}
+
+/** GET /departments/:id/structure. Sections by year then name; students A-Z. */
+export interface DepartmentStructure {
+  department: Department;
+  years: number;
+  sections: Section[];
+  students: SectionStudent[];
+}
+
+/** Body of POST /departments/:id/sections; PATCH /sections/:id takes any subset. */
+export interface SectionCreate {
+  year: number;
+  /** Trimmed, 1-40 characters, unique per department + year (case-insensitive). */
+  name: string;
+  teacherIds?: string[];
+}
+
+/**
+ * Body of PUT /students/:id/placement (admin). Sets the student's whole
+ * placement in `departmentId`: an omitted year/sectionId means null. With a
+ * sectionId the year is the section's. A different `fromDepartmentId` moves
+ * the student out of that department.
+ */
+export interface StudentPlacement {
+  departmentId: string;
+  fromDepartmentId?: string | null;
+  year?: number | null;
+  sectionId?: string | null;
+}
+
+/* ============================================
+   Teaching materials (videos and files)
+   ============================================ */
+
+export type MaterialKind = "video" | "file";
+export type MaterialSource = "link" | "upload";
+
+export interface TeachingMaterial {
+  id: string;
+  title: string;
+  description: string;
+  kind: MaterialKind;
+  source: MaterialSource;
+  url: string;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  courseId: string | null;
+  sectionId: string | null;
+  uploadedBy: string;
+  uploadedByName: string;
+  createdAt: string;
+}
+
+/** Body of POST /materials. Exactly one of courseId / sectionId. */
+export interface MaterialCreate {
+  /** Trimmed, 1-200 characters. */
+  title: string;
+  description?: string;
+  kind: MaterialKind;
+  source: MaterialSource;
+  /** http(s); for source "upload", a `*.public.blob.vercel-storage.com` URL. */
+  url: string;
+  fileName?: string;
+  contentType?: string;
+  sizeBytes?: number;
+  courseId?: string;
+  sectionId?: string;
+}
+
+/** Body of PATCH /materials/:id. */
+export interface MaterialUpdate {
+  title?: string;
+  description?: string;
+}
+
+/** Body of POST /materials/uploads. Exactly one of courseId / sectionId. */
+export interface UploadTicketRequest {
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  courseId?: string;
+  sectionId?: string;
+}
+
+/**
+ * Response of POST /materials/uploads: send the file's bytes as the request
+ * body of `method uploadUrl` with exactly these `headers` (they carry a
+ * short-lived token limited to `pathname`, the content type and `maxBytes`).
+ * The storage service answers with JSON `UploadedBlob`; then create the
+ * material with POST /materials, source "upload" and url = `UploadedBlob.url`.
+ */
+export interface UploadTicket {
+  uploadUrl: string;
+  method: "PUT";
+  headers: Record<string, string>;
+  pathname: string;
+  maxBytes: number;
+}
+
+/** JSON body the storage service (Vercel Blob) returns for a successful upload. */
+export interface UploadedBlob {
+  url: string;
+  downloadUrl: string;
+  pathname: string;
+  contentType: string;
+  contentDisposition: string;
+  etag?: string;
+}
+
+/** GET /materials/uploads/config. */
+export interface UploadConfig {
+  enabled: boolean;
+  maxBytes: number;
 }
 
 /* ============================================

@@ -162,6 +162,10 @@ void main() {
           .first,
       matching: find.byType(PopupMenuButton<String>),
     );
+    // Cards now show draggable student chips, so this one may be below the
+    // fold.
+    await tester.ensureVisible(menu.first);
+    await settle(tester);
     await tester.tap(menu.first);
     await settle(tester);
     await tester.tap(find.text('Edit'));
@@ -171,7 +175,7 @@ void main() {
     await tapKey(tester, 'department-save');
     expect(find.text('Robotics & AI'), findsOneWidget);
 
-    await tester.tap(find
+    final renamedMenu = find
         .descendant(
           of: find
               .ancestor(
@@ -179,7 +183,10 @@ void main() {
               .first,
           matching: find.byType(PopupMenuButton<String>),
         )
-        .first);
+        .first;
+    await tester.ensureVisible(renamedMenu);
+    await settle(tester);
+    await tester.tap(renamedMenu);
     await settle(tester);
     await tester.tap(find.text('Delete'));
     await settle(tester);

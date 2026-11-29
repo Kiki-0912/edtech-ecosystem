@@ -19,6 +19,8 @@ import attendanceRoutes from "./routes/attendance";
 import notesRoutes from "./routes/notes";
 import excelRoutes from "./routes/excel";
 import adminRoutes from "./routes/admin";
+import sectionsRoutes from "./routes/sections";
+import materialsRoutes from "./routes/materials";
 
 const PUBLIC_PREFIXES = [
   "/health",
@@ -141,6 +143,8 @@ export async function buildApp() {
   await app.register(attendanceRoutes, { prefix: "/api/v1" });
   await app.register(notesRoutes, { prefix: "/api/v1" });
   await app.register(excelRoutes, { prefix: "/api/v1" });
+  await app.register(sectionsRoutes, { prefix: "/api/v1" });
+  await app.register(materialsRoutes, { prefix: "/api/v1" });
   // Admin-only: the module's own preHandler rejects every other role.
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
 

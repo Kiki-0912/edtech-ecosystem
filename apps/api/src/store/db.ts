@@ -176,3 +176,15 @@ export const setCourseStudents: Store["setCourseStudents"] = (...args) => active
 export const getIntegrityRows: Store["getIntegrityRows"] = (...args) => active().getIntegrityRows(...args);
 export const getEntityCounts: Store["getEntityCounts"] = (...args) => active().getEntityCounts(...args);
 export const getSchemaVersion: Store["getSchemaVersion"] = (...args) => active().getSchemaVersion(...args);
+export const getSections: Store["getSections"] = (...args) => active().getSections(...args);
+export const getSection: Store["getSection"] = (...args) => active().getSection(...args);
+export const createSection: Store["createSection"] = (...args) => active().createSection(...args);
+export const updateSection: Store["updateSection"] = (...args) => active().updateSection(...args);
+export const deleteSection: Store["deleteSection"] = (...args) => active().deleteSection(...args);
+export const getPlacements: Store["getPlacements"] = (...args) => active().getPlacements(...args);
+export const setStudentPlacement: Store["setStudentPlacement"] = (...args) => active().setStudentPlacement(...args);
+export const getMaterials: Store["getMaterials"] = (...args) => active().getMaterials(...args);
+export const getMaterial: Store["getMaterial"] = (...args) => active().getMaterial(...args);
+export const createMaterial: Store["createMaterial"] = (...args) => active().createMaterial(...args);
+export const updateMaterial: Store["updateMaterial"] = (...args) => active().updateMaterial(...args);
+export const deleteMaterial: Store["deleteMaterial"] = (...args) => active().deleteMaterial(...args);

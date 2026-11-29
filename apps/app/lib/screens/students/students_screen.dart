@@ -1,5 +1,6 @@
 import 'package:edtech_app/auth/auth_provider.dart';
 import 'package:edtech_app/models/course.dart';
+import 'package:edtech_app/models/section.dart';
 import 'package:edtech_app/screens/home/home_data.dart' show myCourses;
 import 'package:edtech_app/screens/shared/export_dialog.dart';
 import 'package:edtech_app/services/api_service.dart';
@@ -8,7 +9,8 @@ import 'package:edtech_app/ui/ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-/// Student roster. Admins add, edit, delete and import; teachers get a
+/// Student roster. Admins add, edit, delete and import, and drag a student
+/// onto a department (or use the row's "Move to…" menu); teachers get a
 /// read-only view of the students in their courses and can export.
 class StudentsScreen extends StatefulWidget {
   const StudentsScreen({super.key});
@@ -20,6 +22,10 @@ class StudentsScreen extends StatefulWidget {
 class _StudentsScreenState extends State<StudentsScreen> {
   List<Map<String, dynamic>> _students = const [];
   List<Course> _courses = const [];
+  List<Map<String, dynamic>> _departments = const [];
+
+  /// Student id → ids of the departments they belong to (admins only).
+  Map<String, Set<String>> _studentDepartments = const {};
   String _query = '';
   String? _courseFilter;
   bool _loading = true;
@@ -50,10 +56,27 @@ class _StudentsScreenState extends State<StudentsScreen> {
       }
       students.sort(
           (a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
+      var departments = const <Map<String, dynamic>>[];
+      final memberships = <String, Set<String>>{};
+      if (user.isAdmin) {
+        departments = await api.getDepartments();
+        final lists = await Future.wait(departments.map((d) => api
+            .getStudentsByDepartment(d['id'].toString())
+            .catchError((_) => <Map<String, dynamic>>[])));
+        for (var i = 0; i < departments.length; i++) {
+          for (final s in lists[i]) {
+            memberships
+                .putIfAbsent(s['id'].toString(), () => {})
+                .add(departments[i]['id'].toString());
+          }
+        }
+      }
       if (!mounted) return;
       setState(() {
         _students = students;
         _courses = courses;
+        _departments = departments;
+        _studentDepartments = memberships;
         _loading = false;
       });
     } catch (e) {
@@ -89,6 +112,47 @@ class _StudentsScreenState extends State<StudentsScreen> {
         .whereType<String>()
         .toList();
     return codes.isEmpty ? 'No courses' : codes.join(', ');
+  }
+
+  /// Puts a student in [departmentId]. A student in exactly one other
+  /// department moves; anyone else is added (other departments are kept).
+  Future<void> _placeInDepartment(
+      StudentDragData data, String departmentId) async {
+    final current = _studentDepartments[data.studentId] ?? const <String>{};
+    if (current.contains(departmentId)) {
+      showToast(context, '${data.displayName} is already in that department');
+      return;
+    }
+    final from = current.length == 1 ? current.first : null;
+    final code = _departments
+            .where((d) => d['id'] == departmentId)
+            .firstOrNull?['code'] ??
+        'department';
+    try {
+      await ApiService.instance.setStudentPlacement(
+        data.studentId,
+        StudentPlacement(departmentId: departmentId, fromDepartmentId: from),
+      );
+      if (mounted) {
+        showToast(
+            context,
+            from == null
+                ? 'Added ${data.displayName} to $code'
+                : 'Moved ${data.displayName} to $code',
+            kind: ToastKind.success);
+      }
+    } catch (e) {
+      if (mounted) showToast(context, friendlyError(e), kind: ToastKind.error);
+    }
+    await _load();
+  }
+
+  String _departmentCodes(Map<String, dynamic> s) {
+    final ids = _studentDepartments[s['id'].toString()] ?? const <String>{};
+    return [
+      for (final d in _departments)
+        if (ids.contains(d['id'].toString())) d['code']?.toString() ?? '',
+    ].join(', ');
   }
 
   Future<void> _openForm([Map<String, dynamic>? student]) async {
@@ -192,6 +256,31 @@ class _StudentsScreenState extends State<StudentsScreen> {
               onChanged: (v) => setState(() => _query = v),
             ),
             const SizedBox(height: AppSpacing.sm),
+            if (admin && _departments.isNotEmpty) ...[
+              Text('DRAG A STUDENT ONTO A DEPARTMENT',
+                  style: context.text.labelSmall),
+              const SizedBox(height: AppSpacing.xs),
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  for (final d in _departments)
+                    StudentDropZone(
+                      key: Key('students-drop-${d['id']}'),
+                      onAccept: (data) =>
+                          _placeInDepartment(data, d['id'].toString()),
+                      builder: (context, active) => DropHighlight(
+                        active: active,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                        child: Text(d['code']?.toString() ?? '',
+                            style: context.text.labelMedium),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
             if (_courses.isNotEmpty)
               FilterChips<String?>(
                 options: [
@@ -219,15 +308,35 @@ class _StudentsScreenState extends State<StudentsScreen> {
             padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
             child: Column(
               children: [
-                if (wide) const _TableHeader(),
+                if (wide) _TableHeader(movable: admin),
                 for (var i = 0; i < filtered.length; i++) ...[
                   if (i > 0) const Divider(),
-                  _StudentRow(
-                    student: filtered[i],
-                    courses: _coursesLabel(filtered[i]),
-                    wide: wide,
-                    onEdit: admin ? () => _openForm(filtered[i]) : null,
-                    onDelete: admin ? () => _delete(filtered[i]) : null,
+                  DraggableStudent(
+                    key: Key('students-row-${filtered[i]['id']}'),
+                    enabled: admin && _departments.isNotEmpty,
+                    data: StudentDragData(
+                      studentId: filtered[i]['id'].toString(),
+                      displayName: _name(filtered[i]),
+                    ),
+                    moveTargets: [
+                      for (final d in _departments)
+                        if (!(_studentDepartments[
+                                    filtered[i]['id'].toString()] ??
+                                const <String>{})
+                            .contains(d['id'].toString()))
+                          StudentMoveTarget(
+                              id: d['id'].toString(),
+                              label: '${d['code']} · ${d['name']}'),
+                    ],
+                    onMove: (data, t) => _placeInDepartment(data, t.id),
+                    child: _StudentRow(
+                      student: filtered[i],
+                      courses: _coursesLabel(filtered[i]),
+                      departments: _departmentCodes(filtered[i]),
+                      wide: wide,
+                      onEdit: admin ? () => _openForm(filtered[i]) : null,
+                      onDelete: admin ? () => _delete(filtered[i]) : null,
+                    ),
                   ),
                 ],
               ],
@@ -240,7 +349,10 @@ class _StudentsScreenState extends State<StudentsScreen> {
 }
 
 class _TableHeader extends StatelessWidget {
-  const _TableHeader();
+  const _TableHeader({this.movable = false});
+
+  /// Rows carry a "Move to…" button after the actions menu.
+  final bool movable;
 
   @override
   Widget build(BuildContext context) {
@@ -255,6 +367,7 @@ class _TableHeader extends StatelessWidget {
           Expanded(flex: 3, child: Text('CONTACT', style: style)),
           Expanded(flex: 2, child: Text('COURSES', style: style)),
           const SizedBox(width: 48),
+          if (movable) const SizedBox(width: 48),
         ],
       ),
     );
@@ -266,12 +379,16 @@ class _StudentRow extends StatelessWidget {
     required this.student,
     required this.courses,
     required this.wide,
+    this.departments = '',
     this.onEdit,
     this.onDelete,
   });
 
   final Map<String, dynamic> student;
   final String courses;
+
+  /// Department codes, e.g. "CIT" (admins only; empty otherwise).
+  final String departments;
   final bool wide;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
@@ -302,8 +419,9 @@ class _StudentRow extends StatelessWidget {
         child: ListRow(
           leading: Avatar(name: name),
           title: name,
-          subtitle:
-              [roll, phone, courses].where((s) => s.isNotEmpty).join(' · '),
+          subtitle: [roll, phone, courses, departments]
+              .where((s) => s.isNotEmpty)
+              .join(' · '),
           trailing: menu,
         ),
       );
@@ -344,7 +462,8 @@ class _StudentRow extends StatelessWidget {
           ),
           Expanded(
               flex: 2,
-              child: Text(courses,
+              child: Text(
+                  departments.isEmpty ? courses : '$courses · $departments',
                   style: context.text.bodyMedium,
                   overflow: TextOverflow.ellipsis)),
           menu,
