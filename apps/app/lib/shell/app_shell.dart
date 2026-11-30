@@ -113,30 +113,34 @@ class AppShell extends StatelessWidget {
       AppDestination current) {
     showModalBottomSheet<void>(
       context: context,
+      // Grows to fit every destination (up to the screen), then scrolls.
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md, 0, AppSpacing.md, AppSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('More', style: ctx.text.titleLarge),
-              const SizedBox(height: AppSpacing.sm),
-              for (final d in items)
-                ListTile(
-                  key: Key('more-${d.id}'),
-                  leading: Icon(d == current ? d.selectedIcon : d.icon),
-                  title: Text(d.label),
-                  selected: d == current,
-                  selectedColor: ctx.colors.accentText,
-                  selectedTileColor: ctx.colors.accentSoft,
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _go(d);
-                  },
-                ),
-            ],
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.md),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('More', style: ctx.text.titleLarge),
+                const SizedBox(height: AppSpacing.sm),
+                for (final d in items)
+                  ListTile(
+                    key: Key('more-${d.id}'),
+                    leading: Icon(d == current ? d.selectedIcon : d.icon),
+                    title: Text(d.label),
+                    selected: d == current,
+                    selectedColor: ctx.colors.accentText,
+                    selectedTileColor: ctx.colors.accentSoft,
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _go(d);
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),

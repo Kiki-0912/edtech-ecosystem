@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:edtech_app/auth/auth_provider.dart';
+import 'package:edtech_app/models/section.dart';
 import 'package:edtech_app/services/api_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -299,5 +300,114 @@ void main() {
         (await api.getCalendar('u-teacher-1'))
             .where((e) => e.assignmentId == created.id),
         isEmpty);
+  });
+
+  test('sections: seeded structure, section CRUD and placement (admin)',
+      () async {
+    if (!await apiReachable()) {
+      markTestSkipped('API not reachable on localhost:4000');
+      return;
+    }
+    final login = await api.login(phone: '+15550001005', password: password);
+    api.token = login['token'] as String;
+
+    final structure = await api.getDepartmentStructure('dept-cit');
+    expect(structure.years, 3);
+    final a = structure.sections.firstWhere((s) => s.id == 'sec-cit-1-a');
+    expect((a.year, a.name), (1, 'A'));
+    expect(a.teacherIds, ['u-teacher-1']);
+    expect(structure.sections.map((s) => s.id), contains('sec-cit-1-b'));
+    expect(structure.studentsIn(a.id).map((s) => s.id),
+        containsAll(['u-student-1', 'u-student-3']));
+    expect((await api.getSections()).map((s) => s.id), contains(a.id));
+
+    final stamp = DateTime.now().millisecondsSinceEpoch % 100000;
+    final created = await api.createSection(
+        departmentId: 'dept-cit', year: 2, name: 'T$stamp');
+    try {
+      expect(created.displayName, 'CIT · Year 2 · Section T$stamp');
+      await expectLater(
+          api.createSection(departmentId: 'dept-cit', year: 2, name: 't$stamp'),
+          throwsA(isA<ApiException>()
+              .having((e) => e.code, 'code', 'SECTION_EXISTS')));
+      await expectLater(
+          api.createSection(departmentId: 'dept-cit', year: 4, name: 'X'),
+          throwsA(isA<ApiException>()
+              .having((e) => e.code, 'code', 'VALIDATION_ERROR')));
+
+      final moved = await api.setStudentPlacement('u-student-3',
+          StudentPlacement(departmentId: 'dept-cit', sectionId: created.id));
+      expect((moved.year, moved.sectionId), (2, created.id));
+      expect((await api.getSectionStudents(created.id)).map((s) => s.id),
+          ['u-student-3']);
+      await expectLater(
+          api.setStudentPlacement(
+              'u-student-3',
+              StudentPlacement(
+                  departmentId: 'dept-eee', sectionId: created.id)),
+          throwsA(isA<ApiException>()
+              .having((e) => e.code, 'code', 'INVALID_SECTION')));
+    } finally {
+      await api.setStudentPlacement(
+          'u-student-3',
+          const StudentPlacement(
+              departmentId: 'dept-cit', sectionId: 'sec-cit-1-a'));
+      await api.deleteSection(created.id);
+    }
+    final after = await api.getDepartmentStructure('dept-cit');
+    expect(after.sections.map((s) => s.id), isNot(contains(created.id)));
+  });
+
+  test('materials: student sees the seeded video; uploads config', () async {
+    if (!await apiReachable()) {
+      markTestSkipped('API not reachable on localhost:4000');
+      return;
+    }
+    var login = await api.login(phone: phone, password: password);
+    api.token = login['token'] as String;
+    final seeded = (await api.getMaterials(courseId: 'c-001'))
+        .firstWhere((m) => m.id == 'mat-001');
+    expect((seeded.kind, seeded.source), ('video', 'link'));
+    expect(seeded.uploadedByName, 'Tayyab');
+    expect((await api.getSections()).map((s) => s.id), contains('sec-cit-1-a'));
+    await expectLater(
+        api.getDepartmentStructure('dept-cit'),
+        throwsA(
+            isA<ApiException>().having((e) => e.statusCode, 'status', 403)));
+
+    login = await api.login(phone: '+15550001001', password: password);
+    api.token = login['token'] as String;
+    final config = await api.getUploadConfig();
+    expect(config.maxBytes, greaterThan(0));
+    final link = await api.createMaterial(
+        title: 'Integration link',
+        kind: 'file',
+        source: 'link',
+        url: 'https://example.com/notes.pdf',
+        sectionId: 'sec-cit-1-a');
+    try {
+      expect(link.uploadedBy, 'u-teacher-1');
+      await expectLater(
+          api.createMaterial(
+              title: 'x',
+              kind: 'file',
+              source: 'link',
+              url: 'ftp://x',
+              courseId: 'c-001'),
+          throwsA(isA<ApiException>()
+              .having((e) => e.code, 'code', 'INVALID_URL')));
+      if (!config.enabled) {
+        await expectLater(
+            api.requestUpload(
+                fileName: 'a.mp4',
+                contentType: 'video/mp4',
+                sizeBytes: 10,
+                courseId: 'c-001'),
+            throwsA(isA<ApiException>()
+                .having((e) => e.code, 'code', 'UPLOADS_DISABLED')));
+      }
+    } finally {
+      await api.deleteMaterial(link.id);
+    }
   });
 }

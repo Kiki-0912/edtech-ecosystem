@@ -4,7 +4,8 @@ import 'package:edtech_app/ui/ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Every course: create, edit (including the teacher), delete and manage the
-/// student roster.
+/// student roster. Students can be dragged from one course's roster onto
+/// another course (or moved with each name's "Move to…" menu).
 class AdminCoursesScreen extends StatefulWidget {
   const AdminCoursesScreen({super.key});
 
@@ -90,6 +91,35 @@ class _AdminCoursesScreenState extends State<AdminCoursesScreen> {
     await _load();
   }
 
+  /// Moves a student from [data]'s course to [target]: added to the target
+  /// roster first, then removed from the source, so a failure never drops
+  /// them from both.
+  Future<void> _moveStudent(StudentDragData data, String target) async {
+    final from = _courses.where((c) => c.id == data.fromCourseId).firstOrNull;
+    final to = _courses.where((c) => c.id == target).firstOrNull;
+    if (to == null || from?.id == to.id) return;
+    final api = ApiService.instance;
+    try {
+      if (!to.studentIds.contains(data.studentId)) {
+        await api
+            .adminSetCourseStudents(to.id, [...to.studentIds, data.studentId]);
+      }
+      if (from != null) {
+        await api.adminSetCourseStudents(from.id, [
+          for (final id in from.studentIds)
+            if (id != data.studentId) id,
+        ]);
+      }
+      if (mounted) {
+        showToast(context, 'Moved ${data.displayName} to ${to.code}',
+            kind: ToastKind.success);
+      }
+    } catch (e) {
+      if (mounted) showToast(context, friendlyError(e), kind: ToastKind.error);
+    }
+    await _load();
+  }
+
   Future<void> _delete(AdminCourse course) async {
     final ok = await confirmDialog(
       context,
@@ -153,11 +183,34 @@ class _AdminCoursesScreenState extends State<AdminCoursesScreen> {
               children: [
                 for (var i = 0; i < filtered.length; i++) ...[
                   if (i > 0) const Divider(),
-                  _CourseRow(
-                    course: filtered[i],
-                    onEdit: () => _openForm(filtered[i]),
-                    onRoster: () => _openRoster(filtered[i]),
-                    onDelete: () => _delete(filtered[i]),
+                  StudentDropZone(
+                    key: Key('course-drop-${filtered[i].id}'),
+                    onAccept: (data) => _moveStudent(data, filtered[i].id),
+                    canAccept: (data) => data.fromCourseId != filtered[i].id,
+                    builder: (context, active) => ColoredBox(
+                      color: active
+                          ? context.colors.accentSoft
+                          : Colors.transparent,
+                      child: _CourseRow(
+                        course: filtered[i],
+                        students: [
+                          for (final id in filtered[i].studentIds)
+                            if (_users.where((u) => u.id == id).firstOrNull
+                                case final u?)
+                              u,
+                        ],
+                        moveTargets: [
+                          for (final c in _courses)
+                            if (c.id != filtered[i].id)
+                              StudentMoveTarget(
+                                  id: c.id, label: '${c.code} · ${c.title}'),
+                        ],
+                        onMove: _moveStudent,
+                        onEdit: () => _openForm(filtered[i]),
+                        onRoster: () => _openRoster(filtered[i]),
+                        onDelete: () => _delete(filtered[i]),
+                      ),
+                    ),
                   ),
                 ],
               ],
@@ -172,12 +225,21 @@ class _AdminCoursesScreenState extends State<AdminCoursesScreen> {
 class _CourseRow extends StatelessWidget {
   const _CourseRow({
     required this.course,
+    required this.students,
+    required this.moveTargets,
+    required this.onMove,
     required this.onEdit,
     required this.onRoster,
     required this.onDelete,
   });
 
+  /// Roster names shown as draggable chips before "+N more".
+  static const _chipLimit = 8;
+
   final AdminCourse course;
+  final List<AdminUser> students;
+  final List<StudentMoveTarget> moveTargets;
+  final void Function(StudentDragData data, String target) onMove;
   final VoidCallback onEdit;
   final VoidCallback onRoster;
   final VoidCallback onDelete;
@@ -226,6 +288,32 @@ class _CourseRow extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (students.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final s in students.take(_chipLimit))
+                        DraggableStudent(
+                          key: Key('course-student-${course.id}-${s.id}'),
+                          data: StudentDragData(
+                            studentId: s.id,
+                            displayName: s.displayName,
+                            fromCourseId: course.id,
+                          ),
+                          moveTargets: moveTargets,
+                          onMove: (data, t) => onMove(data, t.id),
+                          child: StudentDragChip(
+                              name: s.displayName, elevated: false),
+                        ),
+                      if (students.length > _chipLimit)
+                        Text('+${students.length - _chipLimit} more',
+                            style: context.text.bodySmall),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

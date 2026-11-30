@@ -78,6 +78,20 @@ const departments = AppDestination(
   icon: Icons.account_tree_outlined,
   selectedIcon: Icons.account_tree_rounded,
 );
+const sections = AppDestination(
+  id: 'sections',
+  label: 'Sections',
+  path: '/sections',
+  icon: Icons.groups_2_outlined,
+  selectedIcon: Icons.groups_2_rounded,
+);
+const videos = AppDestination(
+  id: 'videos',
+  label: 'Videos',
+  path: '/videos',
+  icon: Icons.video_library_outlined,
+  selectedIcon: Icons.video_library_rounded,
+);
 const notes = AppDestination(
   id: 'notes',
   label: 'Notes',
@@ -103,6 +117,8 @@ const List<AppDestination> kDestinations = [
   attendance,
   students,
   departments,
+  sections,
+  videos,
   notes,
   profile,
 ];
@@ -120,15 +136,32 @@ class RoleNav {
 RoleNav navForRole(String? role) => switch (role) {
       'admin' => const RoleNav(
           primary: [home, students, departments, attendance],
-          more: [courses, calendar, chat, notes, integrity, profile],
+          more: [
+            courses,
+            sections,
+            videos,
+            calendar,
+            chat,
+            notes,
+            integrity,
+            profile,
+          ],
         ),
       'teacher' => const RoleNav(
           primary: [home, courses, attendance, chat],
-          more: [calendar, integrity, students, notes, profile],
+          more: [
+            sections,
+            videos,
+            calendar,
+            integrity,
+            students,
+            notes,
+            profile,
+          ],
         ),
       _ => const RoleNav(
           primary: [home, courses, calendar, chat],
-          more: [integrity, attendance, notes, profile],
+          more: [videos, integrity, attendance, notes, profile],
         ),
     };
 
@@ -137,6 +170,7 @@ RoleNav navForRole(String? role) => switch (role) {
 const Map<String, Set<String>> kRoleGuards = {
   '/departments': {'admin'},
   '/students': {'admin', 'teacher'},
+  '/sections': {'admin', 'teacher'},
   '/attendance/mark': {'admin', 'teacher'},
 };
 

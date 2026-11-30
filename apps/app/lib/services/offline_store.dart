@@ -22,6 +22,8 @@ class OfflineStore {
   static const _calendarKey = 'offline_calendar_v1';
   static const _integrityKey = 'offline_integrity_v1';
   static const _assignmentsKey = 'offline_assignments_v1';
+  static const _sectionsKey = 'offline_sections_v1';
+  static const _materialsKey = 'offline_materials_v1';
 
   SharedPreferences? _prefs;
   bool _loaded = false;
@@ -36,6 +38,8 @@ class OfflineStore {
   List<Map<String, dynamic>> _calendar = [];
   List<Map<String, dynamic>> _integrity = [];
   List<Map<String, dynamic>> _assignments = [];
+  List<Map<String, dynamic>> _sections = [];
+  List<Map<String, dynamic>> _materials = [];
 
   Future<void>? _loadFuture;
 
@@ -63,6 +67,9 @@ class OfflineStore {
     _calendar = _read(_calendarKey);
     _integrity = _read(_integrityKey);
     _assignments = _read(_assignmentsKey);
+    _sections = _read(_sectionsKey);
+    _materials = _read(_materialsKey);
+    final seedSections = !(_prefs?.containsKey(_sectionsKey) ?? false);
     // Keyed on presence, not emptiness: a teacher may delete every
     // assignment, and that must survive a restart.
     if (!(_prefs?.containsKey(_assignmentsKey) ?? false)) {
@@ -75,6 +82,12 @@ class OfflineStore {
     } else if (_calendar.isEmpty) {
       _seedCalendar();
       await _persist(_calendarKey, _calendar);
+    }
+    // Keyed on presence too (an admin may delete every section). Runs after
+    // the main seed so the placements land on its enrolments.
+    if (seedSections) {
+      _seedSections();
+      await _persistAll();
     }
     _loaded = true;
   }
@@ -107,6 +120,8 @@ class OfflineStore {
     await _persist(_calendarKey, _calendar);
     await _persist(_integrityKey, _integrity);
     await _persist(_assignmentsKey, _assignments);
+    await _persist(_sectionsKey, _sections);
+    await _persist(_materialsKey, _materials);
   }
 
   String _id(String prefix) =>
@@ -536,6 +551,8 @@ class OfflineStore {
         'departmentId': departmentId,
         'enrolledAt': DateTime.now().toIso8601String(),
         'enrolledBy': enrolledBy,
+        'year': null,
+        'sectionId': null,
       });
     }
     await _persistAll();
@@ -626,6 +643,12 @@ class OfflineStore {
     _departments.removeWhere((d) => d['id'] == id);
     if (_departments.length == before) return false;
     _enrollments.removeWhere((e) => e['departmentId'] == id);
+    final sectionIds = {
+      for (final s in _sections)
+        if (s['departmentId'] == id) s['id'],
+    };
+    _sections.removeWhere((s) => sectionIds.contains(s['id']));
+    _materials.removeWhere((m) => sectionIds.contains(m['sectionId']));
     await _persistAll();
     return true;
   }
@@ -646,13 +669,18 @@ class OfflineStore {
   Future<List<Map<String, dynamic>>> getStudentDepartments(
       String studentId) async {
     await _ensureLoaded();
-    final ids = _enrollments
-        .where((e) => e['studentId'] == studentId)
-        .map((e) => e['departmentId'])
-        .toSet();
+    final rows = {
+      for (final e in _enrollments)
+        if (e['studentId'] == studentId) e['departmentId']: e,
+    };
+    // Departments, plus the student's year and section in each.
     return _departments
-        .where((d) => ids.contains(d['id']))
-        .map((d) => Map<String, dynamic>.from(d))
+        .where((d) => rows.containsKey(d['id']))
+        .map((d) => {
+              ...d,
+              'year': rows[d['id']]!['year'],
+              'sectionId': rows[d['id']]!['sectionId'],
+            })
         .toList();
   }
 
@@ -675,10 +703,12 @@ class OfflineStore {
       'departmentId': departmentId,
       'enrolledAt': DateTime.now().toIso8601String(),
       'enrolledBy': enrolledBy,
+      'year': null,
+      'sectionId': null,
     };
     _enrollments.add(enrollment);
     await _persistAll();
-    return enrollment;
+    return Map<String, dynamic>.from(enrollment);
   }
 
   Future<void> unenrollStudentFromDepartment({
@@ -1379,5 +1409,343 @@ class OfflineStore {
     _messages.add(message);
     await _persistAll();
     return Map<String, dynamic>.from(message);
+  }
+
+  /* ============================================
+     SECTIONS AND PLACEMENTS
+     A placement is the student's enrolment row in a department, with an
+     optional `year` and `sectionId`, exactly like `student_departments`.
+     ============================================ */
+
+  /// Mirrors the API seed: CIT Year 1 sections A (taught by the seeded
+  /// teacher) and B, two seeded students placed in A, and one link video.
+  void _seedSections() {
+    const createdAt = '2026-08-15T00:00:00.000Z';
+    _sections = [
+      {
+        'id': 'sec-cit-1-a',
+        'departmentId': 'dept-cit',
+        'year': 1,
+        'name': 'A',
+        'teacherIds': ['u-teacher-1'],
+        'createdAt': createdAt,
+      },
+      {
+        'id': 'sec-cit-1-b',
+        'departmentId': 'dept-cit',
+        'year': 1,
+        'name': 'B',
+        'teacherIds': <String>[],
+        'createdAt': createdAt,
+      },
+    ];
+    if (!_departments.any((d) => d['id'] == 'dept-cit')) _sections = [];
+    for (final studentId in ['u-student-1', 'u-student-3']) {
+      if (_sections.isEmpty || !_students.any((s) => s['id'] == studentId)) {
+        continue;
+      }
+      var row = _placementRow(studentId, 'dept-cit');
+      if (row == null) {
+        row = <String, dynamic>{
+          'id': _id('enr'),
+          'studentId': studentId,
+          'departmentId': 'dept-cit',
+          'enrolledAt': createdAt,
+          'enrolledBy': 'u-admin-1',
+        };
+        _enrollments.add(row);
+      }
+      row['year'] = 1;
+      row['sectionId'] = 'sec-cit-1-a';
+    }
+    _materials = [
+      {
+        'id': 'mat-001',
+        'title': 'Usability heuristics explained',
+        'description': "Nielsen's ten usability heuristics, with examples.",
+        'kind': 'video',
+        'source': 'link',
+        'url': 'https://www.youtube.com/results'
+            '?search_query=nielsen+10+usability+heuristics',
+        'fileName': null,
+        'contentType': null,
+        'sizeBytes': null,
+        'courseId': 'c-cs301',
+        'sectionId': null,
+        'uploadedBy': 'u-teacher-1',
+        'createdAt': '2026-09-01T09:00:00.000Z',
+      },
+    ];
+  }
+
+  Map<String, dynamic>? _placementRow(String studentId, String departmentId) =>
+      _enrollments
+          .where((e) =>
+              e['studentId'] == studentId && e['departmentId'] == departmentId)
+          .firstOrNull;
+
+  Map<String, dynamic> _sectionJson(Map<String, dynamic> section) {
+    final dept = _departments
+        .where((d) => d['id'] == section['departmentId'])
+        .firstOrNull;
+    return {
+      ...section,
+      'teacherIds':
+          List<String>.from(section['teacherIds'] as List? ?? const []),
+      'departmentName': dept?['name'] ?? '',
+      'departmentCode': dept?['code'] ?? '',
+      'studentCount':
+          _enrollments.where((e) => e['sectionId'] == section['id']).length,
+    };
+  }
+
+  static int _naturalCompare(String a, String b) {
+    final pattern = RegExp(r'(\d+)|(\D+)');
+    final pa = pattern.allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
+    final pb = pattern.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+    for (var i = 0; i < pa.length && i < pb.length; i++) {
+      final na = int.tryParse(pa[i]);
+      final nb = int.tryParse(pb[i]);
+      final c = (na != null && nb != null)
+          ? na.compareTo(nb)
+          : pa[i].compareTo(pb[i]);
+      if (c != 0) return c;
+    }
+    return pa.length.compareTo(pb.length);
+  }
+
+  static int _bySection(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final byYear = (a['year'] as num).compareTo(b['year'] as num);
+    return byYear != 0
+        ? byYear
+        : _naturalCompare(a['name'].toString(), b['name'].toString());
+  }
+
+  /// Sections of one department by year then name; all sections by
+  /// department code, year, name (like the API).
+  Future<List<Map<String, dynamic>>> getSections({String? departmentId}) async {
+    await _ensureLoaded();
+    return _sections
+        .where((s) => departmentId == null || s['departmentId'] == departmentId)
+        .map(_sectionJson)
+        .toList()
+      ..sort((a, b) {
+        final byCode = departmentId == null
+            ? a['departmentCode']
+                .toString()
+                .toLowerCase()
+                .compareTo(b['departmentCode'].toString().toLowerCase())
+            : 0;
+        return byCode != 0 ? byCode : _bySection(a, b);
+      });
+  }
+
+  Future<Map<String, dynamic>?> getSection(String id) async {
+    await _ensureLoaded();
+    final row = _sections.where((s) => s['id'] == id).firstOrNull;
+    return row == null ? null : _sectionJson(row);
+  }
+
+  Future<Map<String, dynamic>> createSection({
+    required String departmentId,
+    required int year,
+    required String name,
+    List<String> teacherIds = const [],
+  }) async {
+    await _ensureLoaded();
+    final section = <String, dynamic>{
+      'id': _id('sec'),
+      'departmentId': departmentId,
+      'year': year,
+      'name': name,
+      'teacherIds': [...teacherIds],
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    _sections.add(section);
+    await _persist(_sectionsKey, _sections);
+    return _sectionJson(section);
+  }
+
+  /// Changes only the given fields; a new year moves the section's students
+  /// too. Returns null when [id] is unknown.
+  Future<Map<String, dynamic>?> updateSection(
+    String id, {
+    String? name,
+    int? year,
+    List<String>? teacherIds,
+  }) async {
+    await _ensureLoaded();
+    final section = _sections.where((s) => s['id'] == id).firstOrNull;
+    if (section == null) return null;
+    if (name != null) section['name'] = name;
+    if (teacherIds != null) section['teacherIds'] = [...teacherIds];
+    if (year != null && year != section['year']) {
+      section['year'] = year;
+      for (final e in _enrollments.where((e) => e['sectionId'] == id)) {
+        e['year'] = year;
+      }
+    }
+    await _persistAll();
+    return _sectionJson(section);
+  }
+
+  /// Removes the section and its materials; its students stay in their
+  /// department and year with no section. Returns false when unknown.
+  Future<bool> deleteSection(String id) async {
+    await _ensureLoaded();
+    final before = _sections.length;
+    _sections.removeWhere((s) => s['id'] == id);
+    if (_sections.length == before) return false;
+    for (final e in _enrollments.where((e) => e['sectionId'] == id)) {
+      e['sectionId'] = null;
+    }
+    _materials.removeWhere((m) => m['sectionId'] == id);
+    await _persistAll();
+    return true;
+  }
+
+  Map<String, dynamic> _sectionStudentJson(
+          Map<String, dynamic> student, Map<String, dynamic> placement) =>
+      {
+        'id': student['id'],
+        'displayName': student['displayName'] ?? '',
+        'email': student['email'] ?? '',
+        'phone': student['phone'] ?? '',
+        'departmentId': placement['departmentId'],
+        'year': placement['year'],
+        'sectionId': placement['sectionId'],
+      };
+
+  /// Every student placed in [departmentId] (A-Z), as `SectionStudent`s.
+  Future<List<Map<String, dynamic>>> getPlacements(String departmentId) async {
+    await _ensureLoaded();
+    final rows = <Map<String, dynamic>>[];
+    for (final e
+        in _enrollments.where((e) => e['departmentId'] == departmentId)) {
+      final student =
+          _students.where((s) => s['id'] == e['studentId']).firstOrNull;
+      if (student != null) rows.add(_sectionStudentJson(student, e));
+    }
+    rows.sort((a, b) => _byName(a, b));
+    return rows;
+  }
+
+  /// The students placed in section [sectionId] (A-Z).
+  Future<List<Map<String, dynamic>>> getSectionStudents(
+      String sectionId) async {
+    await _ensureLoaded();
+    final rows = <Map<String, dynamic>>[];
+    for (final e in _enrollments.where((e) => e['sectionId'] == sectionId)) {
+      final student =
+          _students.where((s) => s['id'] == e['studentId']).firstOrNull;
+      if (student != null) rows.add(_sectionStudentJson(student, e));
+    }
+    rows.sort((a, b) => _byName(a, b));
+    return rows;
+  }
+
+  static int _byName(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final x = a['displayName'].toString();
+    final y = b['displayName'].toString();
+    final c = x.toLowerCase().compareTo(y.toLowerCase());
+    return c != 0 ? c : x.compareTo(y);
+  }
+
+  /// Section ids [studentId] is placed in.
+  Future<Set<String>> sectionIdsOf(String studentId) async {
+    await _ensureLoaded();
+    return {
+      for (final e in _enrollments)
+        if (e['studentId'] == studentId && e['sectionId'] != null)
+          e['sectionId'].toString(),
+    };
+  }
+
+  /// Upserts the (student, department) placement; when [fromDepartmentId]
+  /// differs, the student leaves that department first. Validation is the
+  /// caller's job (OfflineClient mirrors the API's checks).
+  Future<Map<String, dynamic>> setPlacement({
+    required String studentId,
+    required String departmentId,
+    String? fromDepartmentId,
+    int? year,
+    String? sectionId,
+    String enrolledBy = 'u-admin-1',
+  }) async {
+    await _ensureLoaded();
+    if (fromDepartmentId != null && fromDepartmentId != departmentId) {
+      _enrollments.removeWhere((e) =>
+          e['studentId'] == studentId && e['departmentId'] == fromDepartmentId);
+    }
+    var row = _placementRow(studentId, departmentId);
+    if (row == null) {
+      row = <String, dynamic>{
+        'id': _id('enr'),
+        'studentId': studentId,
+        'departmentId': departmentId,
+        'enrolledAt': DateTime.now().toIso8601String(),
+        'enrolledBy': enrolledBy,
+      };
+      _enrollments.add(row);
+    }
+    row['year'] = year;
+    row['sectionId'] = sectionId;
+    await _persistAll();
+    final student = _students.firstWhere((s) => s['id'] == studentId);
+    return _sectionStudentJson(student, row);
+  }
+
+  /* ============================================
+     TEACHING MATERIALS
+     ============================================ */
+
+  /// Every material, newest first.
+  Future<List<Map<String, dynamic>>> getMaterials() async {
+    await _ensureLoaded();
+    return _materials.map((m) => Map<String, dynamic>.from(m)).toList()
+      ..sort((a, b) =>
+          b['createdAt'].toString().compareTo(a['createdAt'].toString()));
+  }
+
+  Future<Map<String, dynamic>?> getMaterial(String id) async {
+    await _ensureLoaded();
+    final row = _materials.where((m) => m['id'] == id).firstOrNull;
+    return row == null ? null : Map<String, dynamic>.from(row);
+  }
+
+  Future<Map<String, dynamic>> createMaterial(
+      Map<String, dynamic> fields) async {
+    await _ensureLoaded();
+    final material = <String, dynamic>{
+      'id': _id('mat'),
+      'description': '',
+      'fileName': null,
+      'contentType': null,
+      'sizeBytes': null,
+      'courseId': null,
+      'sectionId': null,
+      ...fields,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    _materials.add(material);
+    await _persist(_materialsKey, _materials);
+    return Map<String, dynamic>.from(material);
+  }
+
+  Future<Map<String, dynamic>?> updateMaterial(String id,
+      {String? title, String? description}) async {
+    await _ensureLoaded();
+    final material = _materials.where((m) => m['id'] == id).firstOrNull;
+    if (material == null) return null;
+    if (title != null) material['title'] = title;
+    if (description != null) material['description'] = description;
+    await _persist(_materialsKey, _materials);
+    return Map<String, dynamic>.from(material);
+  }
+
+  Future<void> deleteMaterial(String id) async {
+    await _ensureLoaded();
+    _materials.removeWhere((m) => m['id'] == id);
+    await _persist(_materialsKey, _materials);
   }
 }

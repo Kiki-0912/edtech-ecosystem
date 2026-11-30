@@ -16,8 +16,12 @@ import 'package:edtech_app/screens/courses/courses_screen.dart';
 import 'package:edtech_app/screens/departments/departments_screen.dart';
 import 'package:edtech_app/screens/home/home_screen.dart';
 import 'package:edtech_app/screens/integrity/integrity_screen.dart';
+import 'package:edtech_app/screens/materials/materials_screen.dart';
 import 'package:edtech_app/screens/notes/notes_screen.dart';
 import 'package:edtech_app/screens/profile/profile_screen.dart';
+import 'package:edtech_app/screens/sections/department_structure_screen.dart';
+import 'package:edtech_app/screens/sections/section_detail_screen.dart';
+import 'package:edtech_app/screens/sections/sections_screen.dart';
 import 'package:edtech_app/screens/students/students_screen.dart';
 import 'package:edtech_app/services/offline_store.dart';
 import 'package:edtech_app/theme_controller.dart';
@@ -73,6 +77,12 @@ final Map<String, Widget Function()> screens = {
   'students': () => const StudentsScreen(),
   'departments': () => const DepartmentsScreen(),
   'notes': () => const NotesScreen(),
+  'sections': () => const SectionsScreen(),
+  // Students get 403 here (error state); staff see the seeded CIT board.
+  'department-structure': () =>
+      const DepartmentStructureScreen(initialDepartmentId: 'dept-cit'),
+  'section-detail': () => const SectionDetailScreen(sectionId: 'sec-cit-1-a'),
+  'videos': () => const MaterialsScreen(),
   // Sign-in pages render the same for every role (nobody is signed in yet).
   'login': () => const LoginScreen(),
   'signup': () => const SignupScreen(),

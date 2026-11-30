@@ -335,7 +335,7 @@ const adminRoutes: FastifyPluginAsync = async (app) => {
         reply,
         409,
         "USER_IN_USE",
-        "This user teaches a course or wrote course notes; reassign them or disable the account",
+        "This user teaches a course, wrote course notes or uploaded teaching materials; reassign them or disable the account",
       );
     }
     return { data: { success: true } };

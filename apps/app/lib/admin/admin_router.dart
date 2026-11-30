@@ -8,11 +8,14 @@ import 'package:edtech_app/admin/screens/integrity_screen.dart';
 import 'package:edtech_app/admin/screens/overview_screen.dart';
 import 'package:edtech_app/admin/screens/users_screen.dart';
 import 'package:edtech_app/auth/auth_provider.dart';
+import 'package:edtech_app/router.dart' show sectionRoutes;
 import 'package:edtech_app/screens/attendance/attendance_mark_screen.dart';
 import 'package:edtech_app/screens/attendance/attendance_screen.dart';
 import 'package:edtech_app/screens/calendar/calendar_screen.dart';
 import 'package:edtech_app/screens/departments/departments_screen.dart';
+import 'package:edtech_app/screens/materials/materials_screen.dart';
 import 'package:edtech_app/screens/notes/notes_screen.dart';
+import 'package:edtech_app/screens/sections/sections_screen.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -67,6 +70,9 @@ GoRouter buildAdminRouter(AuthProvider auth) {
           // The shared screens below are reused as-is: they only need the
           // AuthProvider and a Scaffold, which the admin shell provides.
           _branch(adminDepartments, (_) => const DepartmentsScreen()),
+          _branch(adminSections, (_) => const SectionsScreen(),
+              routes: sectionRoutes()),
+          _branch(adminVideos, (_) => const MaterialsScreen()),
           // No assignment pages here, so deadlines are view-only.
           _branch(adminCalendar,
               (_) => const CalendarScreen(canOpenAssignments: false)),

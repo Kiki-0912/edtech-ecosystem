@@ -249,7 +249,8 @@ class OfflineClient extends http.BaseClient {
     Map<String, dynamic> body,
     String? token,
   ) async {
-    final segments = Uri.parse(path).pathSegments;
+    // Empty segments (a doubled slash) are ignored, as the API's router does.
+    final segments = path.split('/').where((s) => s.isNotEmpty).toList();
     if (path == '/health') {
       return _Result(200, {'status': 'ok', 'mode': 'offline'});
     }
@@ -296,6 +297,12 @@ class OfflineClient extends http.BaseClient {
         });
       case 'integrity':
         return _integrityRoute(rest, method);
+      case 'sections':
+        return _sectionsRoute(rest, method, body, caller);
+      case 'materials':
+        return _materialsRoute(rest, method, query, body, caller);
+      case 'admin':
+        return _adminRoute(rest, method, query, caller);
       default:
         return _notFound('Unknown route $path');
     }
@@ -722,6 +729,10 @@ class OfflineClient extends http.BaseClient {
         ],
       });
     }
+    if (rest.length == 3 && rest[2] == 'placement') {
+      if (method != 'PUT') return _methodNotAllowed();
+      return _placement(rest[1], body, caller);
+    }
     if (rest.length == 3 && rest[2] == 'departments') {
       return _studentDepartments(rest[1], method, body, caller);
     }
@@ -846,6 +857,14 @@ class OfflineClient extends http.BaseClient {
     Map<String, dynamic> body,
     _Caller caller,
   ) async {
+    if (rest.length == 3 && rest[2] == 'structure') {
+      if (method != 'GET') return _methodNotAllowed();
+      return _structure(rest[1], caller);
+    }
+    if (rest.length == 3 && rest[2] == 'sections') {
+      if (method != 'POST') return _methodNotAllowed();
+      return _createSection(rest[1], body, caller);
+    }
     if (method == 'GET') {
       if (rest.length == 1) {
         return _Result(200, {'data': await _store.getDepartments()});
@@ -886,6 +905,404 @@ class OfflineClient extends http.BaseClient {
           : _fail(404, 'NOT_FOUND', notFound);
     }
     return _methodNotAllowed();
+  }
+
+  /* ============================================
+     SECTIONS / PLACEMENTS
+     ============================================ */
+
+  static int _years(Map<String, dynamic> department) {
+    final months = (department['durationMonths'] as num?)?.toInt() ?? 36;
+    return months <= 12 ? 1 : (months + 11) ~/ 12;
+  }
+
+  Future<Map<String, dynamic>?> _department(String id) async =>
+      (await _store.getDepartments()).where((d) => d['id'] == id).firstOrNull;
+
+  bool _assigned(_Caller caller, Map<String, dynamic> section) =>
+      (section['teacherIds'] as List? ?? const []).contains(caller.id);
+
+  /// `GET /departments/:id/structure` (admin, teacher).
+  Future<_Result> _structure(String departmentId, _Caller caller) async {
+    if (!caller.isStaff) {
+      return _fail(403, 'FORBIDDEN', 'Insufficient role for this route');
+    }
+    final department = await _department(departmentId);
+    if (department == null) return _notFound('Department not found');
+    return _Result(200, {
+      'data': {
+        'department': department,
+        'years': _years(department),
+        'sections': await _store.getSections(departmentId: departmentId),
+        'students': await _store.getPlacements(departmentId),
+      },
+    });
+  }
+
+  /// Validates a section body; [existing] is the section being edited.
+  /// Returns the failure, or null when the body is valid.
+  Future<_Result?> _invalidSection(
+    Map<String, dynamic> body,
+    Map<String, dynamic> department, {
+    Map<String, dynamic>? existing,
+  }) async {
+    final creating = existing == null;
+    if (creating || body.containsKey('year')) {
+      final year = body['year'];
+      if (year is! num) {
+        return _fail(400, 'INVALID_BODY', 'year must be a number');
+      }
+      if (year != year.toInt() || year < 1) {
+        return _fail(
+            400, 'VALIDATION_ERROR', 'year must be a whole number ≥ 1');
+      }
+      if (year > _years(department)) {
+        return _fail(400, 'VALIDATION_ERROR',
+            '${department['code']} only has ${_years(department)} year(s)');
+      }
+    }
+    if (creating || body.containsKey('name')) {
+      if (body['name'] is! String) {
+        return _fail(400, 'INVALID_BODY', 'name must be a string');
+      }
+      final name = (body['name'] as String).trim();
+      if (name.isEmpty || name.length > 40) {
+        return _fail(
+            400, 'VALIDATION_ERROR', 'name must be 1 to 40 characters');
+      }
+    }
+    if (body.containsKey('teacherIds')) {
+      final ids = body['teacherIds'];
+      if (ids is! List) {
+        return _fail(400, 'INVALID_BODY', 'teacherIds must be an array');
+      }
+      for (final id in ids) {
+        final user = await _userById(id.toString());
+        if (user == null ||
+            user['role'] != 'teacher' ||
+            user['isActive'] == false) {
+          return _fail(400, 'INVALID_TEACHER', 'Not an active teacher: $id');
+        }
+      }
+    }
+    final year = (body['year'] as num?)?.toInt() ?? existing?['year'] as int?;
+    final name = (body['name'] as String?)?.trim() ?? existing?['name'];
+    final clash =
+        (await _store.getSections(departmentId: department['id'] as String))
+            .any((s) =>
+                s['id'] != existing?['id'] &&
+                s['year'] == year &&
+                s['name'].toString().toLowerCase() ==
+                    name.toString().toLowerCase());
+    if (clash) {
+      return _fail(409, 'SECTION_EXISTS',
+          'Year $year already has a section named $name');
+    }
+    return null;
+  }
+
+  /// `POST /departments/:id/sections` (admin).
+  Future<_Result> _createSection(
+      String departmentId, Map<String, dynamic> body, _Caller caller) async {
+    if (!caller.isAdmin) return _adminOnly();
+    final department = await _department(departmentId);
+    if (department == null) return _notFound('Department not found');
+    final invalid = await _invalidSection(body, department);
+    if (invalid != null) return invalid;
+    final section = await _store.createSection(
+      departmentId: departmentId,
+      year: (body['year'] as num).toInt(),
+      name: (body['name'] as String).trim(),
+      teacherIds: [
+        for (final id in body['teacherIds'] as List? ?? const []) id.toString(),
+      ],
+    );
+    return _Result(201, {'data': section});
+  }
+
+  Future<_Result> _sectionsRoute(
+    List<String> rest,
+    String method,
+    Map<String, dynamic> body,
+    _Caller caller,
+  ) async {
+    if (rest.length == 1) {
+      if (method != 'GET') return _methodNotAllowed();
+      final all = await _store.getSections();
+      if (caller.isAdmin) return _Result(200, {'data': all});
+      if (caller.role == 'teacher') {
+        return _Result(200, {
+          'data': [
+            for (final s in all)
+              if (_assigned(caller, s)) s,
+          ],
+        });
+      }
+      final mine = await _store.sectionIdsOf(caller.id);
+      return _Result(200, {
+        'data': [
+          for (final s in all)
+            if (mine.contains(s['id'])) s,
+        ],
+      });
+    }
+    final id = rest[1];
+    if (rest.length == 3 && rest[2] == 'students' && method == 'GET') {
+      final section = await _store.getSection(id);
+      if (section == null) return _notFound('Section not found');
+      if (!caller.isAdmin && !_assigned(caller, section)) {
+        return _fail(403, 'FORBIDDEN', 'You are not assigned to this section');
+      }
+      return _Result(200, {'data': await _store.getSectionStudents(id)});
+    }
+    if (rest.length != 2) return _notFound('Unknown section route');
+    if (method != 'PATCH' && method != 'DELETE') return _methodNotAllowed();
+    if (!caller.isAdmin) return _adminOnly();
+    final section = await _store.getSection(id);
+    if (section == null) return _notFound('Section not found');
+    if (method == 'DELETE') {
+      await _store.deleteSection(id);
+      return _success();
+    }
+    final department = await _department(section['departmentId'] as String);
+    if (department == null) return _notFound('Department not found');
+    final invalid = await _invalidSection(body, department, existing: section);
+    if (invalid != null) return invalid;
+    final updated = await _store.updateSection(
+      id,
+      name: (body['name'] as String?)?.trim(),
+      year: (body['year'] as num?)?.toInt(),
+      teacherIds: body['teacherIds'] is List
+          ? [for (final t in body['teacherIds'] as List) t.toString()]
+          : null,
+    );
+    return _Result(200, {'data': updated});
+  }
+
+  /// `PUT /students/:id/placement` (admin).
+  Future<_Result> _placement(
+      String studentId, Map<String, dynamic> body, _Caller caller) async {
+    if (!caller.isAdmin) return _adminOnly();
+    final student = await _student(studentId);
+    if (student == null || student['role'] != 'student') {
+      return _fail(404, 'NOT_FOUND', 'Student not found');
+    }
+    final departmentId = _optional(body['departmentId']);
+    if (departmentId == null) {
+      return _fail(400, 'VALIDATION_ERROR', 'departmentId is required');
+    }
+    final department = await _department(departmentId);
+    if (department == null) return _notFound('Department not found');
+    final sectionId = _optional(body['sectionId']);
+    var year = (body['year'] as num?)?.toInt();
+    if (sectionId != null) {
+      final section = await _store.getSection(sectionId);
+      if (section == null || section['departmentId'] != departmentId) {
+        return _fail(400, 'INVALID_SECTION',
+            'That section does not belong to this department');
+      }
+      year = (section['year'] as num).toInt();
+    }
+    if (year != null && (year < 1 || year > _years(department))) {
+      return _fail(400, 'VALIDATION_ERROR',
+          '${department['code']} only has ${_years(department)} year(s)');
+    }
+    final placement = await _store.setPlacement(
+      studentId: studentId,
+      departmentId: departmentId,
+      fromDepartmentId: _optional(body['fromDepartmentId']),
+      year: year,
+      sectionId: sectionId,
+      enrolledBy: caller.id,
+    );
+    return _Result(200, {'data': placement});
+  }
+
+  /* ============================================
+     TEACHING MATERIALS
+     ============================================ */
+
+  static const _maxUploadBytes = 200 * 1024 * 1024;
+
+  Future<Map<String, dynamic>> _materialJson(Map<String, dynamic> m) async => {
+        ...m,
+        'uploadedByName': (await _userById(
+                m['uploadedBy']?.toString() ?? ''))?['displayName'] ??
+            '',
+      };
+
+  Future<bool> _canSeeMaterial(_Caller caller, Map<String, dynamic> m) async {
+    if (caller.isAdmin) return true;
+    final courseId = m['courseId']?.toString();
+    final sectionId = m['sectionId']?.toString();
+    if (courseId != null &&
+        (await _readableCourseIds(caller)).contains(courseId)) {
+      return true;
+    }
+    if (sectionId == null) return false;
+    if (caller.role == 'teacher') {
+      final section = await _store.getSection(sectionId);
+      return section != null && _assigned(caller, section);
+    }
+    return (await _store.sectionIdsOf(caller.id)).contains(sectionId);
+  }
+
+  /// Checks that [caller] may add materials to the body's course or section.
+  Future<_Result?> _cannotTarget(
+      Map<String, dynamic> body, _Caller caller) async {
+    if (!caller.isStaff) {
+      return _fail(403, 'FORBIDDEN', 'Only teachers and admins can do this');
+    }
+    final courseId = _optional(body['courseId']);
+    final sectionId = _optional(body['sectionId']);
+    if ((courseId == null) == (sectionId == null)) {
+      return _fail(
+          400, 'VALIDATION_ERROR', 'Give exactly one of courseId or sectionId');
+    }
+    if (courseId != null) {
+      if (_course(courseId) == null) return _notFound('Course not found');
+      if (!_manages(caller, courseId)) {
+        return _fail(403, 'FORBIDDEN', 'You do not teach this course');
+      }
+      return null;
+    }
+    final section = await _store.getSection(sectionId!);
+    if (section == null) return _notFound('Section not found');
+    if (!caller.isAdmin && !_assigned(caller, section)) {
+      return _fail(403, 'FORBIDDEN', 'You are not assigned to this section');
+    }
+    return null;
+  }
+
+  Future<_Result> _materialsRoute(
+    List<String> rest,
+    String method,
+    Map<String, String> query,
+    Map<String, dynamic> body,
+    _Caller caller,
+  ) async {
+    if (rest.length >= 2 && rest[1] == 'uploads') {
+      if (rest.length == 3 && rest[2] == 'config' && method == 'GET') {
+        return _Result(200, {
+          'data': {'enabled': false, 'maxBytes': _maxUploadBytes},
+        });
+      }
+      if (rest.length == 2 && method == 'POST') {
+        if (!caller.isStaff) {
+          return _fail(
+              403, 'FORBIDDEN', 'Only teachers and admins upload materials');
+        }
+        return _fail(503, 'UPLOADS_DISABLED',
+            'File uploads are not set up on this server');
+      }
+      return _notFound('Unknown upload route');
+    }
+    if (rest.length == 1 && method == 'GET') {
+      final courseId = _optional(query['courseId']);
+      final sectionId = _optional(query['sectionId']);
+      final rows = <Map<String, dynamic>>[];
+      for (final m in await _store.getMaterials()) {
+        if (courseId != null && m['courseId'] != courseId) continue;
+        if (sectionId != null && m['sectionId'] != sectionId) continue;
+        if (await _canSeeMaterial(caller, m)) rows.add(await _materialJson(m));
+      }
+      return _Result(200, {'data': rows});
+    }
+    if (rest.length == 1 && method == 'POST') {
+      final denied = await _cannotTarget(body, caller);
+      if (denied != null) return denied;
+      final title =
+          body['title'] is String ? (body['title'] as String).trim() : '';
+      if (title.isEmpty || title.length > 200) {
+        return _fail(
+            400, 'VALIDATION_ERROR', 'title must be 1 to 200 characters');
+      }
+      final kind = body['kind'];
+      final source = body['source'];
+      if (kind != 'video' && kind != 'file') {
+        return _fail(400, 'VALIDATION_ERROR', 'kind must be video or file');
+      }
+      if (source != 'link' && source != 'upload') {
+        return _fail(400, 'VALIDATION_ERROR', 'source must be link or upload');
+      }
+      final url = Uri.tryParse(body['url']?.toString().trim() ?? '');
+      if (url == null ||
+          !(url.scheme == 'http' || url.scheme == 'https') ||
+          url.host.isEmpty) {
+        return _fail(400, 'INVALID_URL', 'url must be an http(s) link');
+      }
+      if (source == 'upload' &&
+          !url.host.endsWith('.public.blob.vercel-storage.com')) {
+        return _fail(400, 'INVALID_URL',
+            'Uploaded files must come from the configured storage');
+      }
+      final material = await _store.createMaterial({
+        'title': title,
+        'description': body['description']?.toString() ?? '',
+        'kind': kind,
+        'source': source,
+        'url': url.toString(),
+        'fileName': _optional(body['fileName']),
+        'contentType': _optional(body['contentType']),
+        'sizeBytes': (body['sizeBytes'] as num?)?.toInt(),
+        'courseId': _optional(body['courseId']),
+        'sectionId': _optional(body['sectionId']),
+        'uploadedBy': caller.id,
+      });
+      return _Result(201, {'data': await _materialJson(material)});
+    }
+    if (rest.length != 2) return _notFound('Unknown material route');
+    if (method != 'PATCH' && method != 'DELETE') return _methodNotAllowed();
+    final material = await _store.getMaterial(rest[1]);
+    if (material == null) return _notFound('Material not found');
+    if (!caller.isAdmin && material['uploadedBy'] != caller.id) {
+      return _fail(403, 'FORBIDDEN', 'Only the uploader or an admin can');
+    }
+    if (method == 'DELETE') {
+      await _store.deleteMaterial(rest[1]);
+      return _success();
+    }
+    String? text(String field) =>
+        body[field] is String ? (body[field] as String).trim() : null;
+    final title = text('title');
+    if (body.containsKey('title') &&
+        (title == null || title.isEmpty || title.length > 200)) {
+      return _fail(
+          400, 'VALIDATION_ERROR', 'title must be 1 to 200 characters');
+    }
+    final updated = await _store.updateMaterial(rest[1],
+        title: title, description: body['description']?.toString());
+    return _Result(200, {'data': await _materialJson(updated!)});
+  }
+
+  /* ============================================
+     ADMIN (directory only)
+     The admin console itself is online-only; the main app's section screens
+     use GET /admin/users?role=teacher to pick teachers, so it is mirrored.
+     ============================================ */
+
+  Future<_Result> _adminRoute(
+    List<String> rest,
+    String method,
+    Map<String, String> query,
+    _Caller caller,
+  ) async {
+    if (!caller.isAdmin) return _fail(403, 'FORBIDDEN', 'Admins only');
+    if (rest.length != 2 || rest[1] != 'users' || method != 'GET') {
+      return _notFound('Unknown admin route');
+    }
+    final role = _optional(query['role']);
+    final q = _optional(query['q'])?.toLowerCase();
+    return _Result(200, {
+      'data': [
+        for (final u in await _users())
+          if ((role == null || u['role'] == role) &&
+              (q == null ||
+                  [u['displayName'], u['email'], u['phone']].any(
+                      (v) => v?.toString().toLowerCase().contains(q) ?? false)))
+            {...u, 'isActive': u['isActive'] ?? true},
+      ],
+    });
   }
 
   /* ============================================

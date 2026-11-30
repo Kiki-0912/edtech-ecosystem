@@ -1,0 +1,17 @@
+# The Vercel API project (Root Directory apps/api) only needs the npm
+# workspace: root package files, packages/shared and apps/api.
+/apps/app
+/apps/extension
+/crates
+/target
+/docs
+/screenshots
+*.apk
+*.png
+*.docx
+*.pdf
+*.txt
+apps/api/dist
+apps/api/netlify/build
+apps/api/.netlify
+.env*

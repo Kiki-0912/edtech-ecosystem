@@ -27,7 +27,10 @@ const {
   toCollege,
   toCourse,
   toDepartment,
+  toMaterial,
   toMessage,
+  toSection,
+  toSectionStudent,
   toStudentDepartment,
   toSubmission,
   toTeacherNote,
@@ -47,6 +50,17 @@ const SMS_LOCK_CLASS = 727_003;
 function nowISO() {
   return new Date().toISOString();
 }
+
+/** Sections with the columns `toSection` reads (department and student count). */
+const SECTION_SELECT = `SELECT s.*, d.name AS department_name, d.code AS department_code,
+       (SELECT COUNT(*) FROM student_departments sd
+          JOIN users u ON u.id = sd.student_id AND u.role = 'student'
+         WHERE sd.section_id = s.id) AS student_count
+  FROM sections s JOIN departments d ON d.id = s.department_id`;
+
+/** Teaching materials with the uploader's display name. */
+const MATERIAL_SELECT = `SELECT m.*, COALESCE(u.display_name, '') AS uploaded_by_name
+  FROM teaching_materials m LEFT JOIN users u ON u.id = m.uploaded_by`;
 
 export function createPool(connectionString: string): pg.Pool {
   return new pg.Pool({
@@ -181,7 +195,9 @@ export async function seedDatabase(
     await insertRows(client, "chat_messages", seed.chat_messages);
     await insertRows(client, "attendance_records", seed.attendance_records);
     await insertRows(client, "teacher_notes", seed.teacher_notes);
+    await insertRows(client, "sections", seed.sections);
     await insertRows(client, "student_departments", seed.student_departments);
+    await insertRows(client, "teaching_materials", seed.teaching_materials);
     return { seededDemo: true };
   });
 }
@@ -949,6 +965,178 @@ export function createPgStore(pool: pg.Pool): Store {
       return rows.map(toUser);
     },
 
+    // ---------------- Sections and placements ----------------
+    async getSections(filter = {}) {
+      const rows = await many(
+        `${SECTION_SELECT}
+         WHERE ($1::text IS NULL OR s.department_id = $1)
+           AND ($2::text IS NULL OR s.teacher_ids ? $2)
+           AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM student_departments sd
+                                            WHERE sd.section_id = s.id AND sd.student_id = $3))
+         ORDER BY s.seq`,
+        [filter.departmentId || null, filter.teacherId || null, filter.studentId || null],
+      );
+      return rows.map(toSection);
+    },
+    async getSection(sectionId) {
+      const row = await one(`${SECTION_SELECT} WHERE s.id = $1`, [sectionId]);
+      return row ? toSection(row) : undefined;
+    },
+    async createSection(input) {
+      const id = randomUUID();
+      await pool.query(
+        `INSERT INTO sections (id, department_id, year, name, teacher_ids, created_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          id,
+          input.departmentId,
+          input.year,
+          input.name,
+          JSON.stringify([...new Set(input.teacherIds)]),
+          nowISO(),
+        ],
+      );
+      return (await store.getSection(id))!;
+    },
+    async updateSection(sectionId, updates) {
+      const found = await withTransaction(pool, async (client) => {
+        const current = (
+          await client.query("SELECT year FROM sections WHERE id = $1 FOR UPDATE", [sectionId])
+        ).rows[0] as Row | undefined;
+        if (!current) return false;
+        const { sql, params } = setClause(
+          {
+            name: updates.name,
+            year: updates.year,
+            teacher_ids:
+              updates.teacherIds === undefined
+                ? undefined
+                : JSON.stringify([...new Set(updates.teacherIds)]),
+          },
+          2,
+        );
+        if (sql) await client.query(`UPDATE sections SET ${sql} WHERE id = $1`, [sectionId, ...params]);
+        if (updates.year !== undefined && updates.year !== Number(current.year)) {
+          await client.query("UPDATE student_departments SET year = $2 WHERE section_id = $1", [
+            sectionId,
+            updates.year,
+          ]);
+        }
+        return true;
+      });
+      return found ? store.getSection(sectionId) : undefined;
+    },
+    async deleteSection(sectionId) {
+      // Placements keep department and year (section_id ON DELETE SET NULL);
+      // the section's materials cascade.
+      const result = await pool.query("DELETE FROM sections WHERE id = $1", [sectionId]);
+      return (result.rowCount ?? 0) > 0;
+    },
+    async getPlacements(filter = {}) {
+      const rows = await many(
+        `SELECT sd.student_id, sd.department_id, sd.year, sd.section_id,
+                u.display_name, u.email, u.phone
+           FROM student_departments sd
+           JOIN users u ON u.id = sd.student_id AND u.role = 'student'
+          WHERE ($1::text IS NULL OR sd.department_id = $1)
+            AND ($2::text IS NULL OR sd.section_id = $2)
+            AND ($3::text IS NULL OR sd.student_id = $3)
+          ORDER BY sd.seq`,
+        [filter.departmentId || null, filter.sectionId || null, filter.studentId || null],
+      );
+      return rows.map(toSectionStudent);
+    },
+    async setStudentPlacement(input) {
+      await withTransaction(pool, async (client) => {
+        if (input.fromDepartmentId && input.fromDepartmentId !== input.departmentId) {
+          await client.query(
+            "DELETE FROM student_departments WHERE student_id = $1 AND department_id = $2",
+            [input.studentId, input.fromDepartmentId],
+          );
+        }
+        await client.query(
+          `INSERT INTO student_departments
+             (id, student_id, department_id, enrolled_at, enrolled_by, year, section_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (student_id, department_id)
+           DO UPDATE SET year = EXCLUDED.year, section_id = EXCLUDED.section_id`,
+          [
+            randomUUID(),
+            input.studentId,
+            input.departmentId,
+            nowISO(),
+            input.placedBy,
+            input.year,
+            input.sectionId,
+          ],
+        );
+      });
+      const placements = await store.getPlacements({
+        studentId: input.studentId,
+        departmentId: input.departmentId,
+      });
+      return placements[0];
+    },
+
+    // ---------------- Teaching materials ----------------
+    async getMaterials(filter = {}) {
+      const rows = await many(
+        `${MATERIAL_SELECT}
+         WHERE ($1::text IS NULL OR m.course_id = $1) AND ($2::text IS NULL OR m.section_id = $2)
+         ORDER BY m.created_at COLLATE "C" DESC, m.seq DESC`,
+        [filter.courseId || null, filter.sectionId || null],
+      );
+      return rows.map(toMaterial);
+    },
+    async getMaterial(materialId) {
+      const row = await one(`${MATERIAL_SELECT} WHERE m.id = $1`, [materialId]);
+      return row ? toMaterial(row) : undefined;
+    },
+    async createMaterial(input) {
+      const id = randomUUID();
+      await pool.query(
+        `INSERT INTO teaching_materials
+           (id, title, description, kind, source, url, file_name, content_type, size_bytes,
+            course_id, section_id, uploaded_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [
+          id,
+          input.title,
+          input.description,
+          input.kind,
+          input.source,
+          input.url,
+          input.fileName,
+          input.contentType,
+          input.sizeBytes,
+          input.courseId,
+          input.sectionId,
+          input.uploadedBy,
+          nowISO(),
+        ],
+      );
+      return (await store.getMaterial(id))!;
+    },
+    async updateMaterial(materialId, updates) {
+      const { sql, params } = setClause(
+        { title: updates.title, description: updates.description },
+        2,
+      );
+      if (sql) {
+        await pool.query(`UPDATE teaching_materials SET ${sql} WHERE id = $1`, [
+          materialId,
+          ...params,
+        ]);
+      }
+      return store.getMaterial(materialId);
+    },
+    async deleteMaterial(materialId) {
+      const result = await pool.query("DELETE FROM teaching_materials WHERE id = $1", [
+        materialId,
+      ]);
+      return (result.rowCount ?? 0) > 0;
+    },
+
     // ---------------- Admin console ----------------
     // The in-memory store mirrors these, including the foreign-key cascades.
     async deleteUser(userId) {
@@ -967,14 +1155,20 @@ export function createPgStore(pool: pg.Pool): Store {
           );
           if (others.rows.length === 0) return "last_admin" as const;
         }
-        // courses.teacher_id and teacher_notes.author_id have no ON DELETE action.
+        // courses.teacher_id, teacher_notes.author_id and teaching_materials.uploaded_by
+        // have no ON DELETE action.
         const inUse = await client.query(
           `SELECT 1 FROM courses WHERE teacher_id = $1
-           UNION ALL SELECT 1 FROM teacher_notes WHERE author_id = $1 LIMIT 1`,
+           UNION ALL SELECT 1 FROM teacher_notes WHERE author_id = $1
+           UNION ALL SELECT 1 FROM teaching_materials WHERE uploaded_by = $1 LIMIT 1`,
           [userId],
         );
         if (inUse.rows.length > 0) return "in_use" as const;
 
+        await client.query(
+          "UPDATE sections SET teacher_ids = teacher_ids - $1::text WHERE teacher_ids ? $1",
+          [userId],
+        );
         await client.query(
           "UPDATE courses SET student_ids = student_ids - $1::text WHERE student_ids ? $1",
           [userId],
@@ -1075,7 +1269,7 @@ export function createPgStore(pool: pg.Pool): Store {
           [courseId],
         );
         // Cascades: assignments (submissions, telemetry batches), calendar events,
-        // chat channels (messages), attendance and teacher notes.
+        // chat channels (messages), attendance, teacher notes and teaching materials.
         const result = await client.query("DELETE FROM courses WHERE id = $1", [courseId]);
         return (result.rowCount ?? 0) > 0;
       });

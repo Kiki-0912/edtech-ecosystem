@@ -5,6 +5,7 @@ import {
   enrollStudentInDepartment,
   getDepartments,
   getDepartmentsByStudent,
+  getStudentDepartments,
   getStudentsByDepartment,
   getUser,
   unenrollStudentFromDepartment,
@@ -143,8 +144,19 @@ const departmentsRoutes: FastifyPluginAsync = async (fastify) => {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const req = request as AuthRequest;
-      const departments = await getDepartmentsByStudent((req.params as { studentId: string }).studentId);
-      return reply.send({ data: departments });
+      const studentId = (req.params as { studentId: string }).studentId;
+      const departments = await getDepartmentsByStudent(studentId);
+      // Each department carries the student's year and section in it (null = not placed).
+      const placements = new Map(
+        (await getStudentDepartments(studentId)).map((entry) => [entry.departmentId, entry]),
+      );
+      return reply.send({
+        data: departments.map((department) => ({
+          ...department,
+          year: placements.get(department.id)?.year ?? null,
+          sectionId: placements.get(department.id)?.sectionId ?? null,
+        })),
+      });
     }
   );
 

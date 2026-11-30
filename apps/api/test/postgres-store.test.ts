@@ -76,7 +76,7 @@ describe("postgres store", () => {
       const { rows } = await pool.query("SELECT version FROM schema_migrations");
       assert.deepEqual(
         rows.map((row) => row.version).sort(),
-        [1, 2, 3, 4, 5],
+        [1, 2, 3, 4, 5, 6],
       );
     } finally {
       await pool.end();
@@ -231,6 +231,158 @@ describe("postgres store", () => {
       headers,
     });
     assert.ok(roster.json().data.length > 0);
+  });
+
+  test("sections, placements and materials run on postgres (seed, cascades, ordering)", async () => {
+    const headers = await login(app, ADMIN);
+    const call = (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: object) =>
+      app.inject({ method, url: `/api/v1${url}`, headers, payload });
+
+    // Seeded: CIT year 1 sections A (u-teacher-1, two students) and B; one course video.
+    const structure = await call("GET", "/departments/dept-cit/structure");
+    assert.equal(structure.statusCode, 200, structure.body);
+    const data = structure.json().data;
+    assert.equal(data.years, 3);
+    assert.deepEqual(
+      data.sections.map((s: { id: string; studentCount: number; teacherIds: string[] }) => [
+        s.id,
+        s.studentCount,
+        s.teacherIds,
+      ]),
+      [
+        ["sec-cit-1-a", 2, ["u-teacher-1"]],
+        ["sec-cit-1-b", 0, []],
+      ],
+    );
+    assert.deepEqual(
+      data.students.map((s: { id: string; year: number; sectionId: string }) => [s.id, s.year, s.sectionId]),
+      [
+        ["u-student-1", 1, "sec-cit-1-a"],
+        ["u-student-3", 1, "sec-cit-1-a"],
+      ],
+    );
+    const seeded = await call("GET", "/materials");
+    assert.deepEqual(seeded.json().data.map((m: { id: string }) => m.id), ["mat-001"]);
+    assert.equal(seeded.json().data[0].uploadedByName, "Tayyab");
+    assert.equal(seeded.json().data[0].sizeBytes, null);
+
+    // Create, duplicate (case-insensitive), rename + year move carries students.
+    const created = await call("POST", "/departments/dept-cit/sections", {
+      year: 2,
+      name: "PG",
+      teacherIds: ["u-teacher-1"],
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const sectionId: string = created.json().data.id;
+    assert.equal(
+      (await call("POST", "/departments/dept-cit/sections", { year: 2, name: "pg" })).statusCode,
+      409,
+    );
+    const placed = await call("PUT", "/students/u-student-2/placement", {
+      departmentId: "dept-cit",
+      fromDepartmentId: "dept-eee",
+      sectionId,
+    });
+    assert.equal(placed.statusCode, 200, placed.body);
+    assert.deepEqual([placed.json().data.year, placed.json().data.sectionId], [2, sectionId]);
+    const again = await call("PUT", "/students/u-student-2/placement", {
+      departmentId: "dept-cit",
+      fromDepartmentId: "dept-eee",
+      sectionId,
+    });
+    assert.deepEqual(again.json().data, placed.json().data);
+    const eee = await call("GET", "/departments/dept-eee/structure");
+    assert.ok(!eee.json().data.students.some((s: { id: string }) => s.id === "u-student-2"));
+
+    const moved = await call("PATCH", `/sections/${sectionId}`, { year: 3, name: "PG-3" });
+    assert.equal(moved.statusCode, 200, moved.body);
+    assert.equal(moved.json().data.studentCount, 1);
+    const roster = await call("GET", `/sections/${sectionId}/students`);
+    assert.deepEqual(
+      roster.json().data.map((s: { id: string; year: number }) => [s.id, s.year]),
+      [["u-student-2", 3]],
+    );
+
+    // Materials: newest first, size as a number; section delete cascades materials
+    // and leaves students in their year, unassigned.
+    const upload = await call("POST", "/materials", {
+      title: "Section file",
+      kind: "file",
+      source: "upload",
+      url: "https://somestore.public.blob.vercel-storage.com/materials/x/file.pdf",
+      fileName: "file.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 3_000_000_000,
+      sectionId,
+    });
+    assert.equal(upload.statusCode, 201, upload.body);
+    assert.equal(upload.json().data.sizeBytes, 3_000_000_000);
+    const patched = await call("PATCH", `/materials/${upload.json().data.id}`, { description: "Read me" });
+    assert.equal(patched.json().data.description, "Read me");
+    const listed = await call("GET", "/materials");
+    assert.deepEqual(
+      listed.json().data.map((m: { id: string }) => m.id),
+      [upload.json().data.id, "mat-001"],
+    );
+    assert.equal((await call("DELETE", `/sections/${sectionId}`)).statusCode, 200);
+    assert.deepEqual(
+      (await call("GET", "/materials")).json().data.map((m: { id: string }) => m.id),
+      ["mat-001"],
+    );
+    const after = (await call("GET", "/departments/dept-cit/structure")).json().data;
+    const student = after.students.find((s: { id: string }) => s.id === "u-student-2");
+    assert.deepEqual([student.year, student.sectionId], [3, null]);
+
+    // A teacher who uploaded materials is in use; one only assigned to a section is
+    // removed from it on delete.
+    const teacher = await app.inject({
+      method: "POST",
+      url: "/api/v1/admin/users",
+      headers,
+      payload: { displayName: "PG Teacher", phone: "+15557770009", role: "teacher", password: "teacher-pass-1" },
+    });
+    const teacherId: string = teacher.json().data.id;
+    await call("PATCH", "/sections/sec-cit-1-b", { teacherIds: [teacherId] });
+    const material = await call("POST", "/materials", {
+      title: "By PG teacher",
+      kind: "video",
+      source: "link",
+      url: "https://youtu.be/pg",
+      sectionId: "sec-cit-1-b",
+    });
+    assert.equal(material.statusCode, 201, material.body);
+    const asAdminMaterial = material.json().data;
+    assert.equal(asAdminMaterial.uploadedBy, "u-admin-1");
+    const teacherHeaders = await login(app, "+15557770009", "teacher-pass-1");
+    const own = await app.inject({
+      method: "POST",
+      url: "/api/v1/materials",
+      headers: teacherHeaders,
+      payload: { title: "Mine", kind: "video", source: "link", url: "https://youtu.be/m", sectionId: "sec-cit-1-b" },
+    });
+    assert.equal(own.statusCode, 201, own.body);
+    const inUse = await app.inject({ method: "DELETE", url: `/api/v1/admin/users/${teacherId}`, headers });
+    assert.equal(inUse.statusCode, 409, inUse.body);
+    assert.equal((await call("DELETE", `/materials/${own.json().data.id}`)).statusCode, 200);
+    const gone = await app.inject({ method: "DELETE", url: `/api/v1/admin/users/${teacherId}`, headers });
+    assert.equal(gone.statusCode, 200, gone.body);
+    const b = (await call("GET", "/sections")).json().data.find((s: { id: string }) => s.id === "sec-cit-1-b");
+    assert.deepEqual(b.teacherIds, []);
+
+    // Deleting a course cascades its materials.
+    const course = await app.inject({
+      method: "POST",
+      url: "/api/v1/admin/courses",
+      headers,
+      payload: { title: "Temp", code: "TMP 1", term: "Fall", teacherId: "u-teacher-1" },
+    });
+    assert.equal(course.statusCode, 201, course.body);
+    const courseId: string = course.json().data.id;
+    await call("POST", "/materials", { title: "Temp", kind: "file", source: "link", url: "https://x.org/a", courseId });
+    assert.equal((await call("GET", `/materials?courseId=${courseId}`)).json().data.length, 1);
+    const removed = await app.inject({ method: "DELETE", url: `/api/v1/admin/courses/${courseId}`, headers });
+    assert.equal(removed.statusCode, 200, removed.body);
+    assert.deepEqual((await call("GET", `/materials?courseId=${courseId}`)).json().data, []);
   });
 
   test("a retried telemetry batch is accepted once and enables replay", async () => {

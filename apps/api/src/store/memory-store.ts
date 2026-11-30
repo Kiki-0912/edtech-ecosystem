@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { IntegrityRow, Overview } from "@edtech/shared";
+import type {
+  IntegrityRow,
+  MaterialKind,
+  MaterialSource,
+  Overview,
+  Section,
+  SectionStudent,
+  TeachingMaterial,
+} from "@edtech/shared";
 import {
   assignments as seedAssignments,
   calendarEvents as seedCalendarEvents,
@@ -14,6 +22,8 @@ import { MIGRATIONS } from "./migrations";
 // ============================================
 // Types
 // ============================================
+
+export type { MaterialKind, MaterialSource, Section, SectionStudent, TeachingMaterial };
 
 export type Role = "student" | "teacher" | "admin";
 
@@ -231,6 +241,8 @@ export interface StudentDepartment {
   departmentId: string;
   enrolledAt: string;
   enrolledBy: string;
+  year: number | null;
+  sectionId: string | null;
 }
 
 export interface SmsCode {
@@ -270,6 +282,8 @@ export interface Tables {
   attendance_records: Row[];
   teacher_notes: Row[];
   student_departments: Row[];
+  sections: Row[];
+  teaching_materials: Row[];
   schema_version: Row[];
 }
 
@@ -291,6 +305,8 @@ function emptyTables(): Tables {
     attendance_records: [],
     teacher_notes: [],
     student_departments: [],
+    sections: [],
+    teaching_materials: [],
     schema_version: [],
   };
 }
@@ -366,7 +382,7 @@ function assertUniqueContact(email: string | undefined, phone: string | undefine
 
 /** Like a foreign key: the referenced row must exist. */
 function assertReference(
-  table: "users" | "courses" | "colleges" | "departments",
+  table: "users" | "courses" | "colleges" | "departments" | "sections",
   id: string | null | undefined,
   constraint: string,
 ) {
@@ -556,6 +572,25 @@ export function buildSeedRows(options: SeedOptions = {}): Tables {
     },
   ];
 
+  db.sections = [
+    {
+      id: "sec-cit-1-a",
+      department_id: "dept-cit",
+      year: 1,
+      name: "A",
+      teacher_ids: JSON.stringify(["u-teacher-1"]),
+      created_at: daysAgo(30),
+    },
+    {
+      id: "sec-cit-1-b",
+      department_id: "dept-cit",
+      year: 1,
+      name: "B",
+      teacher_ids: "[]",
+      created_at: daysAgo(30),
+    },
+  ];
+
   db.student_departments = [
     {
       id: "sd-001",
@@ -563,6 +598,8 @@ export function buildSeedRows(options: SeedOptions = {}): Tables {
       department_id: "dept-cit",
       enrolled_at: daysAgo(30),
       enrolled_by: "u-admin-1",
+      year: 1,
+      section_id: "sec-cit-1-a",
     },
     {
       id: "sd-002",
@@ -570,6 +607,35 @@ export function buildSeedRows(options: SeedOptions = {}): Tables {
       department_id: "dept-eee",
       enrolled_at: daysAgo(25),
       enrolled_by: "u-admin-1",
+      year: null,
+      section_id: null,
+    },
+    {
+      id: "sd-003",
+      student_id: "u-student-3",
+      department_id: "dept-cit",
+      enrolled_at: daysAgo(24),
+      enrolled_by: "u-admin-1",
+      year: 1,
+      section_id: "sec-cit-1-a",
+    },
+  ];
+
+  db.teaching_materials = [
+    {
+      id: "mat-001",
+      title: "Usability heuristics explained",
+      description: "Overview of Nielsen's ten usability heuristics, for week 1.",
+      kind: "video",
+      source: "link",
+      url: "https://www.youtube.com/results?search_query=nielsen+10+usability+heuristics",
+      file_name: null,
+      content_type: null,
+      size_bytes: null,
+      course_id: "c-001",
+      section_id: null,
+      uploaded_by: "u-teacher-1",
+      created_at: daysAgo(2),
     },
   ];
 
@@ -734,6 +800,56 @@ function toStudentDepartment(row: Row): StudentDepartment {
     departmentId: row.department_id,
     enrolledAt: normDate(row.enrolled_at) ?? row.enrolled_at,
     enrolledBy: row.enrolled_by,
+    year: row.year ?? null,
+    sectionId: row.section_id ?? null,
+  };
+}
+
+/** A sections row joined with department_name, department_code and student_count. */
+function toSection(row: Row): Section {
+  return {
+    id: row.id,
+    departmentId: row.department_id,
+    departmentName: row.department_name,
+    departmentCode: row.department_code,
+    year: Number(row.year),
+    name: row.name,
+    teacherIds: parseJson<string[]>(row.teacher_ids, []),
+    studentCount: Number(row.student_count ?? 0),
+    createdAt: normDate(row.created_at) ?? row.created_at,
+  };
+}
+
+/** A student_departments row joined with the student's display_name, email and phone. */
+function toSectionStudent(row: Row): SectionStudent {
+  return {
+    id: row.student_id,
+    displayName: row.display_name,
+    email: row.email,
+    phone: row.phone,
+    departmentId: row.department_id,
+    year: row.year === null || row.year === undefined ? null : Number(row.year),
+    sectionId: row.section_id ?? null,
+  };
+}
+
+/** A teaching_materials row joined with uploaded_by_name. */
+function toMaterial(row: Row): TeachingMaterial {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description ?? "",
+    kind: row.kind as MaterialKind,
+    source: row.source as MaterialSource,
+    url: row.url,
+    fileName: row.file_name ?? null,
+    contentType: row.content_type ?? null,
+    sizeBytes: row.size_bytes === null || row.size_bytes === undefined ? null : Number(row.size_bytes),
+    courseId: row.course_id ?? null,
+    sectionId: row.section_id ?? null,
+    uploadedBy: row.uploaded_by,
+    uploadedByName: row.uploaded_by_name ?? "",
+    createdAt: normDate(row.created_at) ?? row.created_at,
   };
 }
 
@@ -751,6 +867,9 @@ export const mappers = {
   toAttendanceRecord,
   toTeacherNote,
   toStudentDepartment,
+  toSection,
+  toSectionStudent,
+  toMaterial,
 };
 
 // ============================================
@@ -987,6 +1106,16 @@ export function deleteDepartment(departmentId: string): boolean {
   );
   db.student_departments = db.student_departments.filter(
     (entry) => entry.department_id !== departmentId,
+  );
+  // Sections cascade, and their materials with them.
+  const sectionIds = new Set(
+    db.sections
+      .filter((section) => section.department_id === departmentId)
+      .map((section) => section.id as string),
+  );
+  db.sections = db.sections.filter((section) => !sectionIds.has(section.id));
+  db.teaching_materials = db.teaching_materials.filter(
+    (material) => !sectionIds.has(material.section_id),
   );
   return db.departments.length < before;
 }
@@ -1582,6 +1711,8 @@ export function enrollStudentInDepartment(input: {
     department_id: input.departmentId,
     enrolled_at: nowISO(),
     enrolled_by: input.enrolledBy,
+    year: null,
+    section_id: null,
   };
   db.student_departments.push(row);
   return toStudentDepartment(row);
@@ -1632,6 +1763,269 @@ export function getStudentsByCourse(courseId: string): User[] {
 }
 
 // ============================================
+// Sections and placements
+// ============================================
+
+export interface SectionFilter {
+  departmentId?: string;
+  /** Only sections this teacher is assigned to. */
+  teacherId?: string;
+  /** Only sections this student is placed in. */
+  studentId?: string;
+}
+
+const isStudentRow = (studentId: string) =>
+  db.users.some((user) => user.id === studentId && user.role === "student");
+
+function sectionRow(row: Row): Row {
+  const department = db.departments.find((entry) => entry.id === row.department_id);
+  return {
+    ...row,
+    department_name: department?.name ?? "",
+    department_code: department?.code ?? "",
+    student_count: db.student_departments.filter(
+      (entry) => entry.section_id === row.id && isStudentRow(entry.student_id),
+    ).length,
+  };
+}
+
+/** Sections in creation order; the routes sort them for display. */
+export function getSections(filter: SectionFilter = {}): Section[] {
+  return db.sections
+    .filter((row) => !filter.departmentId || row.department_id === filter.departmentId)
+    .filter(
+      (row) =>
+        !filter.teacherId ||
+        parseJson<string[]>(row.teacher_ids, []).includes(filter.teacherId),
+    )
+    .filter(
+      (row) =>
+        !filter.studentId ||
+        db.student_departments.some(
+          (entry) => entry.section_id === row.id && entry.student_id === filter.studentId,
+        ),
+    )
+    .map((row) => toSection(sectionRow(row)));
+}
+
+export function getSection(sectionId: string): Section | undefined {
+  const row = db.sections.find((section) => section.id === sectionId);
+  return row ? toSection(sectionRow(row)) : undefined;
+}
+
+/** Like the UNIQUE (department_id, year, name) constraint on sections. */
+function assertUniqueSection(departmentId: string, year: number, name: string, sectionId: string) {
+  if (
+    db.sections.some(
+      (row) =>
+        row.id !== sectionId &&
+        row.department_id === departmentId &&
+        row.year === year &&
+        row.name === name,
+    )
+  ) {
+    throw constraintError(
+      "23505",
+      'duplicate key value violates unique constraint "sections_department_id_year_name_key"',
+    );
+  }
+}
+
+export function createSection(input: {
+  departmentId: string;
+  year: number;
+  name: string;
+  teacherIds: string[];
+}): Section {
+  assertReference("departments", input.departmentId, "sections_department_id_fkey");
+  const row = {
+    id: randomUUID(),
+    department_id: input.departmentId,
+    year: input.year,
+    name: input.name,
+    teacher_ids: JSON.stringify([...new Set(input.teacherIds)]),
+    created_at: nowISO(),
+  };
+  assertUniqueSection(row.department_id, row.year, row.name, row.id);
+  db.sections.push(row);
+  return toSection(sectionRow(row));
+}
+
+/** Update a section. A new year moves its students to that year too. */
+export function updateSection(
+  sectionId: string,
+  updates: Partial<{ name: string; year: number; teacherIds: string[] }>,
+): Section | undefined {
+  const row = db.sections.find((section) => section.id === sectionId);
+  if (!row) return undefined;
+  const name = updates.name ?? row.name;
+  const year = updates.year ?? row.year;
+  assertUniqueSection(row.department_id, year, name, row.id);
+  row.name = name;
+  if (updates.teacherIds !== undefined) {
+    row.teacher_ids = JSON.stringify([...new Set(updates.teacherIds)]);
+  }
+  if (year !== row.year) {
+    row.year = year;
+    for (const entry of db.student_departments) {
+      if (entry.section_id === sectionId) entry.year = year;
+    }
+  }
+  return toSection(sectionRow(row));
+}
+
+/** Delete a section: its students stay in their department and year, unassigned; its materials go. */
+export function deleteSection(sectionId: string): boolean {
+  if (!db.sections.some((section) => section.id === sectionId)) return false;
+  for (const entry of db.student_departments) {
+    if (entry.section_id === sectionId) entry.section_id = null;
+  }
+  db.teaching_materials = db.teaching_materials.filter(
+    (material) => material.section_id !== sectionId,
+  );
+  db.sections = db.sections.filter((section) => section.id !== sectionId);
+  return true;
+}
+
+export interface PlacementFilter {
+  departmentId?: string;
+  sectionId?: string;
+  studentId?: string;
+}
+
+/** Students' department placements (students only), in enrollment order; routes sort. */
+export function getPlacements(filter: PlacementFilter = {}): SectionStudent[] {
+  const rows: Row[] = [];
+  for (const entry of db.student_departments) {
+    if (filter.departmentId && entry.department_id !== filter.departmentId) continue;
+    if (filter.sectionId && entry.section_id !== filter.sectionId) continue;
+    if (filter.studentId && entry.student_id !== filter.studentId) continue;
+    const user = db.users.find((row) => row.id === entry.student_id);
+    if (!user || user.role !== "student") continue;
+    rows.push({ ...entry, display_name: user.display_name, email: user.email, phone: user.phone });
+  }
+  return rows.map(toSectionStudent);
+}
+
+/**
+ * Set a student's placement in a department (created if missing). A different
+ * `fromDepartmentId` removes the student from that department (a move). The
+ * caller validates the year and section.
+ */
+export function setStudentPlacement(input: {
+  studentId: string;
+  departmentId: string;
+  fromDepartmentId?: string | null;
+  year: number | null;
+  sectionId: string | null;
+  placedBy: string;
+}): SectionStudent | undefined {
+  assertReference("users", input.studentId, "student_departments_student_id_fkey");
+  assertReference("departments", input.departmentId, "student_departments_department_id_fkey");
+  assertReference("sections", input.sectionId, "student_departments_section_id_fkey");
+  if (input.fromDepartmentId && input.fromDepartmentId !== input.departmentId) {
+    unenrollStudentFromDepartment(input.studentId, input.fromDepartmentId);
+  }
+  let row = db.student_departments.find(
+    (entry) => entry.student_id === input.studentId && entry.department_id === input.departmentId,
+  );
+  if (!row) {
+    row = {
+      id: randomUUID(),
+      student_id: input.studentId,
+      department_id: input.departmentId,
+      enrolled_at: nowISO(),
+      enrolled_by: input.placedBy,
+    };
+    db.student_departments.push(row);
+  }
+  row.year = input.year;
+  row.section_id = input.sectionId;
+  return getPlacements({ studentId: input.studentId, departmentId: input.departmentId })[0];
+}
+
+// ============================================
+// Teaching materials
+// ============================================
+
+export interface MaterialFilter {
+  courseId?: string;
+  sectionId?: string;
+}
+
+function materialRow(row: Row): Row {
+  const uploader = db.users.find((user) => user.id === row.uploaded_by);
+  return { ...row, uploaded_by_name: uploader?.display_name ?? "" };
+}
+
+/** Materials newest first (ties: latest added first). */
+export function getMaterials(filter: MaterialFilter = {}): TeachingMaterial[] {
+  return db.teaching_materials
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => !filter.courseId || row.course_id === filter.courseId)
+    .filter(({ row }) => !filter.sectionId || row.section_id === filter.sectionId)
+    .sort((a, b) => b.row.created_at.localeCompare(a.row.created_at) || b.index - a.index)
+    .map(({ row }) => toMaterial(materialRow(row)));
+}
+
+export function getMaterial(materialId: string): TeachingMaterial | undefined {
+  const row = db.teaching_materials.find((material) => material.id === materialId);
+  return row ? toMaterial(materialRow(row)) : undefined;
+}
+
+export function createMaterial(input: {
+  title: string;
+  description: string;
+  kind: MaterialKind;
+  source: MaterialSource;
+  url: string;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  courseId: string | null;
+  sectionId: string | null;
+  uploadedBy: string;
+}): TeachingMaterial {
+  assertReference("courses", input.courseId, "teaching_materials_course_id_fkey");
+  assertReference("sections", input.sectionId, "teaching_materials_section_id_fkey");
+  assertReference("users", input.uploadedBy, "teaching_materials_uploaded_by_fkey");
+  const row = {
+    id: randomUUID(),
+    title: input.title,
+    description: input.description,
+    kind: input.kind,
+    source: input.source,
+    url: input.url,
+    file_name: input.fileName,
+    content_type: input.contentType,
+    size_bytes: input.sizeBytes,
+    course_id: input.courseId,
+    section_id: input.sectionId,
+    uploaded_by: input.uploadedBy,
+    created_at: nowISO(),
+  };
+  db.teaching_materials.push(row);
+  return toMaterial(materialRow(row));
+}
+
+export function updateMaterial(
+  materialId: string,
+  updates: Partial<{ title: string; description: string }>,
+): TeachingMaterial | undefined {
+  const row = db.teaching_materials.find((material) => material.id === materialId);
+  if (!row) return undefined;
+  if (updates.title !== undefined) row.title = updates.title;
+  if (updates.description !== undefined) row.description = updates.description;
+  return toMaterial(materialRow(row));
+}
+
+export function deleteMaterial(materialId: string): boolean {
+  const before = db.teaching_materials.length;
+  db.teaching_materials = db.teaching_materials.filter((material) => material.id !== materialId);
+  return db.teaching_materials.length < before;
+}
+
+// ============================================
 // Admin console
 // ============================================
 //
@@ -1653,9 +2047,10 @@ export type DeleteUserResult = "deleted" | "not_found" | "in_use" | "last_admin"
 /**
  * Delete a user and everything that belongs only to them: roster and channel
  * membership, chat messages, submissions, attendance, telemetry, effort scores,
- * integrity flags and department enrollments. The only active admin is
- * "last_admin", and a user who still teaches a course or authored course notes
- * is "in_use"; in both cases nothing is deleted.
+ * integrity flags, department enrollments and section assignments. The only
+ * active admin is "last_admin", and a user who still teaches a course, authored
+ * course notes or uploaded teaching materials is "in_use"; in both cases
+ * nothing is deleted.
  */
 export function deleteUser(userId: string): DeleteUserResult {
   const user = db.users.find((row) => row.id === userId);
@@ -1666,12 +2061,20 @@ export function deleteUser(userId: string): DeleteUserResult {
   ) {
     return "last_admin";
   }
-  // courses.teacher_id and teacher_notes.author_id have no ON DELETE action.
+  // courses.teacher_id, teacher_notes.author_id and teaching_materials.uploaded_by
+  // have no ON DELETE action.
   if (
     db.courses.some((course) => course.teacher_id === userId) ||
-    db.teacher_notes.some((note) => note.author_id === userId)
+    db.teacher_notes.some((note) => note.author_id === userId) ||
+    db.teaching_materials.some((material) => material.uploaded_by === userId)
   ) {
     return "in_use";
+  }
+
+  for (const section of db.sections) {
+    if (parseJson<string[]>(section.teacher_ids, []).includes(userId)) {
+      section.teacher_ids = withoutId(section.teacher_ids, userId);
+    }
   }
 
   for (const course of db.courses) {
@@ -1789,6 +2192,9 @@ export function deleteCourse(courseId: string): boolean {
     (record) => record.course_id !== courseId,
   );
   db.teacher_notes = db.teacher_notes.filter((note) => note.course_id !== courseId);
+  db.teaching_materials = db.teaching_materials.filter(
+    (material) => material.course_id !== courseId,
+  );
   for (const user of db.users) {
     if (parseJson<string[]>(user.course_ids, []).includes(courseId)) {
       user.course_ids = withoutId(user.course_ids, courseId);

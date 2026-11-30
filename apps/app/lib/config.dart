@@ -1,15 +1,29 @@
+import 'package:flutter/foundation.dart';
+
 class AppConfig {
-  /// API base URL. Defaults to the local dev API; override at build time:
-  /// `flutter build web --release --dart-define=API_BASE_URL=https://your-api.vercel.app`
-  /// On Netlify, set the `API_BASE_URL` build environment variable in the site
-  /// dashboard (or it falls back to http://127.0.0.1:4000).
-  ///
+  /// The hosted API (Vercel). Release builds (the APK, the web sites) use it
+  /// unless `--dart-define=API_BASE_URL=...` says otherwise.
+  static const String liveApiUrl = 'https://edutech-ecosystem-api.vercel.app';
+
+  /// The local dev API (`npm run dev:api`), used by debug runs and tests.
   /// 127.0.0.1 rather than localhost: on some Linux setups `localhost`
   /// resolves to ::1 first while the API binds IPv4 0.0.0.0 only.
-  static const String apiBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:4000',
+  static const String localApiUrl = 'http://127.0.0.1:4000';
+
+  static const String _definedApiUrl = String.fromEnvironment('API_BASE_URL');
+
+  /// API base URL without a trailing slash: `API_BASE_URL` if given, else
+  /// [liveApiUrl] in release builds and [localApiUrl] in debug and tests.
+  static final String apiBaseUrl = normalizeBaseUrl(
+    _definedApiUrl.isNotEmpty
+        ? _definedApiUrl
+        : (kReleaseMode ? liveApiUrl : localApiUrl),
   );
+
+  /// Trims spaces and trailing slashes: `https://x.app/` would otherwise
+  /// make every request path start with `//` and miss every route.
+  static String normalizeBaseUrl(String url) =>
+      url.trim().replaceFirst(RegExp(r'/+$'), '');
 
   /// When true the app uses the bundled, persistent on-device demo store
   /// instead of calling the API. This makes the APK fully usable without a

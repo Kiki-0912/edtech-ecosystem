@@ -1,10 +1,12 @@
+import 'package:edtech_app/models/section.dart';
 import 'package:edtech_app/services/api_service.dart';
 import 'package:edtech_app/ui/ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Department admin: create, rename and delete departments and manage which
-/// students belong to each. Assignment is tap-based (works on touch and with
-/// assistive tech), replacing the old drag-and-drop board.
+/// students belong to each. Students can be dragged between department cards
+/// and the "Unassigned" pool (long-press on touch); every student chip also
+/// has a "Move to…" menu, and the member sheet stays tap-based.
 class DepartmentsScreen extends StatefulWidget {
   const DepartmentsScreen({super.key});
 
@@ -58,14 +60,73 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
     }
   }
 
-  int get _unassigned {
+  List<Map<String, dynamic>> get _unassignedStudents {
     final assigned = {
       for (final list in _members.values)
         for (final s in list) s['id'].toString(),
     };
     return _students
         .where((s) => !assigned.contains(s['id'].toString()))
-        .length;
+        .toList();
+  }
+
+  int get _unassigned => _unassignedStudents.length;
+
+  /// Drop target id for the "Unassigned" pool.
+  static const _pool = 'unassigned';
+
+  List<StudentMoveTarget> _moveTargets(String? fromDepartmentId) => [
+        for (final d in _departments)
+          if (d['id'].toString() != fromDepartmentId)
+            StudentMoveTarget(
+                id: d['id'].toString(),
+                label: '${d['code'] ?? ''} · ${d['name'] ?? ''}'),
+        if (fromDepartmentId != null)
+          const StudentMoveTarget(id: _pool, label: 'Unassigned'),
+      ];
+
+  /// Moves a dragged student to department [target] (or out of their
+  /// department when [target] is the pool).
+  Future<void> _moveStudent(StudentDragData data, String target) async {
+    final from = data.fromDepartmentId;
+    if (target == from || (target == _pool && from == null)) return;
+    final api = ApiService.instance;
+    try {
+      if (target == _pool) {
+        await api.unenrollStudentFromDepartment(
+            studentId: data.studentId, departmentId: from!);
+      } else {
+        await api.setStudentPlacement(
+          data.studentId,
+          StudentPlacement(departmentId: target, fromDepartmentId: from),
+        );
+      }
+      if (mounted) {
+        final d = _departments.where((d) => d['id'] == target).firstOrNull;
+        showToast(
+            context,
+            target == _pool
+                ? '${data.displayName} is now unassigned'
+                : 'Moved ${data.displayName} to ${d?['code'] ?? 'department'}',
+            kind: ToastKind.success);
+      }
+    } catch (e) {
+      if (mounted) showToast(context, friendlyError(e), kind: ToastKind.error);
+    }
+    await _load();
+  }
+
+  Widget _studentChip(Map<String, dynamic> s, String? fromDepartmentId) {
+    final id = s['id'].toString();
+    final name = s['displayName']?.toString() ?? 'Student';
+    return DraggableStudent(
+      key: Key('department-student-${fromDepartmentId ?? _pool}-$id'),
+      data: StudentDragData(
+          studentId: id, displayName: name, fromDepartmentId: fromDepartmentId),
+      moveTargets: _moveTargets(fromDepartmentId),
+      onMove: (data, t) => _moveStudent(data, t.id),
+      child: StudentDragChip(name: name, elevated: false),
+    );
   }
 
   Future<void> _openForm([Map<String, dynamic>? department]) async {
@@ -172,6 +233,37 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
                 onChanged: (v) => setState(() => _query = v),
               ),
               const SizedBox(height: AppSpacing.md),
+              StudentDropZone(
+                key: const Key('departments-unassigned'),
+                onAccept: (data) => _moveStudent(data, _pool),
+                canAccept: (data) => data.fromDepartmentId != null,
+                builder: (context, active) => DropHighlight(
+                  active: active,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('UNASSIGNED · $_unassigned',
+                          style: context.text.labelSmall),
+                      const SizedBox(height: AppSpacing.xs),
+                      if (_unassigned == 0)
+                        Text(
+                            'Every student has a department. Drag a student '
+                            'here to take them out of theirs.',
+                            style: context.text.bodySmall)
+                      else
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            for (final s in _unassignedStudents)
+                              _studentChip(s, null),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
               if (shown.isEmpty)
                 const EmptyState(
                     icon: Icons.account_tree_outlined, title: 'No departments')
@@ -180,12 +272,21 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
                   minItemWidth: 300,
                   children: [
                     for (final d in shown)
-                      _DepartmentCard(
-                        department: d,
-                        members: _members[d['id'].toString()] ?? const [],
-                        onOpen: () => _openMembers(d),
-                        onEdit: () => _openForm(d),
-                        onDelete: () => _delete(d),
+                      StudentDropZone(
+                        key: Key('department-drop-${d['id']}'),
+                        onAccept: (data) =>
+                            _moveStudent(data, d['id'].toString()),
+                        canAccept: (data) =>
+                            data.fromDepartmentId != d['id'].toString(),
+                        builder: (context, active) => _DepartmentCard(
+                          department: d,
+                          members: _members[d['id'].toString()] ?? const [],
+                          highlighted: active,
+                          chipFor: (m) => _studentChip(m, d['id'].toString()),
+                          onOpen: () => _openMembers(d),
+                          onEdit: () => _openForm(d),
+                          onDelete: () => _delete(d),
+                        ),
                       ),
                   ],
                 ),
@@ -204,10 +305,17 @@ class _DepartmentCard extends StatelessWidget {
     required this.onOpen,
     required this.onEdit,
     required this.onDelete,
+    required this.chipFor,
+    this.highlighted = false,
   });
+
+  /// Members shown as draggable chips before "+N more".
+  static const _chipLimit = 6;
 
   final Map<String, dynamic> department;
   final List<Map<String, dynamic>> members;
+  final bool highlighted;
+  final Widget Function(Map<String, dynamic> member) chipFor;
   final VoidCallback onOpen;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -218,6 +326,7 @@ class _DepartmentCard extends StatelessWidget {
     return AppCard(
       key: Key('department-$id'),
       onTap: onOpen,
+      color: highlighted ? context.colors.accentSoft : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -247,23 +356,26 @@ class _DepartmentCard extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis),
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              for (final m in members.take(4))
-                Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.xxs),
-                  child: Avatar(
-                      name: m['displayName']?.toString() ?? '?', size: 28),
-                ),
-              if (members.isNotEmpty) const SizedBox(width: AppSpacing.xxs),
-              Text(
-                members.isEmpty
-                    ? 'No students yet'
-                    : '${members.length} ${members.length == 1 ? 'student' : 'students'}',
-                style: context.text.bodySmall,
-              ),
-            ],
+          Text(
+            members.isEmpty
+                ? 'No students yet · drop one here'
+                : '${members.length} ${members.length == 1 ? 'student' : 'students'}',
+            style: context.text.bodySmall,
           ),
+          if (members.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final m in members.take(_chipLimit)) chipFor(m),
+                if (members.length > _chipLimit)
+                  Text('+${members.length - _chipLimit} more',
+                      style: context.text.bodySmall),
+              ],
+            ),
+          ],
         ],
       ),
     );

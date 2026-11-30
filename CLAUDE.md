@@ -26,7 +26,7 @@ integrity monitoring. It has four deployable pieces plus a shared types package.
 
 Deploy targets: Netlify API (`apps/api/netlify.toml`; `netlify/functions/api.mts` re-exports an
 esbuild bundle of `src/netlify-handler.ts` built by `npm run build:netlify` — Netlify's Lambda can't
-`require()` ESM, so never ship Fastify unbundled; deploy with `--filter @edtech/api`), Vercel (API: a project with Root Directory `apps/api`, zero-config Fastify; the repo root is not a Vercel project), Netlify (Flutter web, root `netlify.toml`),
+`require()` ESM, so never ship Fastify unbundled; deploy with `--filter @edtech/api`), Vercel (**live**: API project `edtech-ecosystem-api`, Root Directory `apps/api`; `apps/api/vercel.json` builds the same esbuild bundle and serves it from `apps/api/api/index.mjs` — zero-config Fastify fails at runtime; Neon Postgres via `DATABASE_URL`, Vercel Blob via `BLOB_READ_WRITE_TOKEN`; deploy with `vercel deploy --prod` from the repo root. Web app and admin console are static Vercel projects deployed from `apps/app/build/web` and `build/admin_web`), Netlify (legacy API and Flutter web, root `netlify.toml`),
 Docker (`Dockerfile`, `docker-compose.yml`, API on port 4000).
 
 ## Commands (run from repo root unless noted)
