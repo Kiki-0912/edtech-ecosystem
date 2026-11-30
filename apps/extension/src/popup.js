@@ -24,6 +24,12 @@ const elements = {
 // rebuilt by the 1s refresh while the student is choosing.
 let assignments = null;
 let assignmentsLoading = false;
+// After a failed load, wait before asking the server again (not every second).
+const ASSIGNMENTS_RETRY_MS = 15_000;
+let assignmentsRetryAt = 0;
+let assignmentsError = "";
+// A message the 1s refresh must not overwrite straight away.
+let stickyHint = null;
 
 let currentTabId = null;
 
@@ -90,12 +96,23 @@ function assignmentLabel(id) {
 }
 
 function showHint(text) {
+  if (stickyHint && Date.now() < stickyHint.until) {
+    text = stickyHint.text;
+  } else {
+    stickyHint = null;
+  }
+  text = text || assignmentsError;
   elements.pickerHint.textContent = text;
   elements.pickerHint.classList.toggle("hidden", !text);
 }
 
+function showStickyHint(text, ms = 5000) {
+  stickyHint = { text, until: Date.now() + ms };
+  showHint(text);
+}
+
 async function loadAssignments() {
-  if (assignments || assignmentsLoading) {
+  if (assignments || assignmentsLoading || Date.now() < assignmentsRetryAt) {
     return;
   }
   assignmentsLoading = true;
@@ -103,6 +120,7 @@ async function loadAssignments() {
     const response = await chrome.runtime.sendMessage({ type: "list-assignments" });
     if (response?.ok) {
       assignments = response.assignments;
+      assignmentsError = "";
       for (const assignment of assignments) {
         const option = document.createElement("option");
         option.value = assignment.id;
@@ -110,8 +128,14 @@ async function loadAssignments() {
         elements.picker.append(option);
       }
     } else {
-      showHint("Couldn't load your assignments. Check the connection in Settings.");
+      assignmentsError = "Couldn't load your assignments. Check the connection in Settings.";
+      assignmentsRetryAt = Date.now() + ASSIGNMENTS_RETRY_MS;
+      showHint("");
     }
+  } catch {
+    assignmentsError = "Couldn't load your assignments. Check the connection in Settings.";
+    assignmentsRetryAt = Date.now() + ASSIGNMENTS_RETRY_MS;
+    showHint("");
   } finally {
     assignmentsLoading = false;
   }
@@ -206,7 +230,7 @@ elements.picker.addEventListener("change", async () => {
     title,
   });
   if (!result?.ok) {
-    showHint(
+    showStickyHint(
       result?.reason === "site-not-allowed"
         ? "This site isn't monitored. Add it under Settings \u2192 3 first."
         : "Couldn't save the link. Try again.",

@@ -84,8 +84,11 @@
   // Each document is captured once: by its own copy of this script, or by a
   // parent frame's copy for same-origin about:blank frames (Google Docs types
   // into one) where the browser may not inject scripts. A DOM marker, visible
-  // to every copy, prevents double counting.
+  // to every copy, prevents double counting. Listeners live on the window,
+  // which can outlive its document (document.open() keeps the window but
+  // drops the marker), so this copy also remembers the windows it attached to.
   const CAPTURE_MARK = "data-integrity-lens";
+  const attachedWindows = new WeakSet();
 
   function claim(doc) {
     const root = doc?.documentElement;
@@ -97,6 +100,10 @@
   }
 
   function attach(win) {
+    if (!win || attachedWindows.has(win)) {
+      return;
+    }
+    attachedWindows.add(win);
     win.addEventListener(
       "keydown",
       (event) => {
@@ -163,10 +170,19 @@
     for (const frame of doc.querySelectorAll("iframe, frame")) {
       try {
         const childDoc = frame.contentDocument;
-        if (childDoc && claim(childDoc)) {
-          attach(frame.contentWindow);
-          attachFrames(childDoc);
+        const childWin = frame.contentWindow;
+        if (!childDoc || !childWin) {
+          continue;
         }
+        if (attachedWindows.has(childWin)) {
+          // Ours already; re-mark a replaced document so other copies skip it.
+          if (!childDoc.documentElement?.hasAttribute(CAPTURE_MARK)) {
+            claim(childDoc);
+          }
+        } else if (claim(childDoc)) {
+          attach(childWin);
+        }
+        attachFrames(childDoc);
       } catch {
         // Cross-origin frame: not ours to read.
       }
@@ -177,7 +193,19 @@
     attach(window);
   }
   attachFrames(document);
-  new MutationObserver(() => attachFrames(document)).observe(document.documentElement, {
+  // Editors change the DOM on every keystroke: look for new frames at most
+  // once per animation frame instead of on every mutation.
+  let frameScanPending = false;
+  new MutationObserver(() => {
+    if (frameScanPending) {
+      return;
+    }
+    frameScanPending = true;
+    requestAnimationFrame(() => {
+      frameScanPending = false;
+      attachFrames(document);
+    });
+  }).observe(document.documentElement, {
     childList: true,
     subtree: true,
   });

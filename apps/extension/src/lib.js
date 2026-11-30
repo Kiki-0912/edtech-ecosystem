@@ -10,10 +10,14 @@ export const AI_HOSTS = [
   "perplexity.ai",
 ];
 
-export const DEFAULT_API_BASE_URL = "http://localhost:4000";
+export const DEFAULT_API_BASE_URL = "https://edutech-ecosystem-api.vercel.app";
+/** Sites monitored until the student picks their own (Settings, step 3). */
+export const DEFAULT_MONITORED_ORIGINS = ["https://docs.google.com"];
 export const RETRY_BASE_MS = 10_000;
 export const RETRY_MAX_MS = 5 * 60 * 1000;
 export const MAX_SIGNATURE_FAILURES = 2;
+/** Events per uploaded batch: about 230 KB signed, far under the API's limit. */
+export const MAX_BATCH_EVENTS = 1_000;
 
 /** Event types a content script may report, with the one numeric field each keeps. */
 const CONTENT_EVENT_FIELDS = {
@@ -72,19 +76,23 @@ export function parseOrigins(values) {
   return origins;
 }
 
-/** Configured origins, or the API origin when the student never set any. */
+/** Configured origins, or Google Docs when the student never set any. */
 export function effectiveOrigins(settings) {
   if (Array.isArray(settings?.allowedOrigins)) {
     return parseOrigins(settings.allowedOrigins);
   }
-  return parseOrigins([normalizeBaseUrl(settings?.apiBaseUrl ?? DEFAULT_API_BASE_URL)]);
+  return parseOrigins(DEFAULT_MONITORED_ORIGINS);
 }
 
 /**
  * Stable key for "the same document", used to remember which assignment a
  * student linked to it: Google Docs/Sheets/Slides/Forms by file id (so /edit,
- * /view and account switches map to one key), anything else by origin + path.
+ * /view and account switches map to one key), anything else by origin + path
+ * + query. The query is kept because many LMSes tell pages apart only by it
+ * (Moodle's view.php?id=7); its order and tracking parameters are ignored.
  */
+const TRACKING_PARAM = /^(utm_.*|fbclid|gclid|mc_eid|ref)$/i;
+
 export function documentKey(url) {
   try {
     const parsed = new URL(String(url ?? ""));
@@ -97,7 +105,11 @@ export function documentKey(url) {
     if (google) {
       return `${parsed.origin}/${google[1]}/d/${google[2]}`;
     }
-    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+    const params = [...parsed.searchParams]
+      .filter(([name]) => !TRACKING_PARAM.test(name))
+      .sort(([a, av], [b, bv]) => (a === b ? av.localeCompare(bv) : a.localeCompare(b)));
+    const query = params.length ? `?${new URLSearchParams(params)}` : "";
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}${query}`;
   } catch {
     return null;
   }
@@ -118,7 +130,10 @@ export function resolveAssignment({ monitored, link, pageAssignmentId, docKey, s
   if (typeof pageAssignmentId === "string" && pageAssignmentId && pageAssignmentId !== "unassigned") {
     return { assignmentId: pageAssignmentId, linkedDocKey: null };
   }
-  if (session?.linkedDocKey && session.linkedDocKey !== docKey) {
+  // The session's assignment came from a link that no longer applies: it was
+  // removed (perhaps in another tab), belongs to another account, or this is
+  // a different document. Stop using it.
+  if (session?.linkedDocKey) {
     return { assignmentId: null, linkedDocKey: null };
   }
   return { assignmentId: session?.assignmentId ?? null, linkedDocKey: session?.linkedDocKey ?? null };
@@ -232,17 +247,49 @@ export function aiTabSwitchEvent(host, nowIso = new Date().toISOString()) {
  * signed in when the events were captured; a different account starts a fresh
  * bucket so nothing captured for one student is ever uploaded as another.
  */
-export function addToBucket(pending, tabId, { sessionId, ownerId, events, maxEvents }) {
-  let bucket = pending[tabId];
-  if (!bucket || bucket.ownerId !== ownerId) {
-    bucket = { sessionId, ownerId, events: [] };
+/**
+ * Key of the pending bucket for one tab, account and assignment. Events are
+ * filed under the assignment they were captured for, so switching documents
+ * (or accounts) in a tab never moves earlier typing to another assignment.
+ */
+export function bucketKey(tabId, ownerId, assignmentId) {
+  return JSON.stringify([String(tabId), ownerId ?? null, assignmentId ?? null]);
+}
+
+/** The tab a bucket key belongs to (see bucketKey). */
+export function bucketTabId(key) {
+  try {
+    const parsed = JSON.parse(key);
+    return Array.isArray(parsed) ? String(parsed[0]) : String(key);
+  } catch {
+    return String(key);
+  }
+}
+
+export function addToBucket(pending, tabId, { sessionId, ownerId, assignmentId, events, maxEvents }) {
+  const key = bucketKey(tabId, ownerId, assignmentId);
+  let bucket = pending[key];
+  if (!bucket) {
+    bucket = { sessionId, ownerId: ownerId ?? null, assignmentId: assignmentId ?? null, events: [] };
   }
   bucket.events.push(...events);
   if (bucket.events.length > maxEvents) {
     bucket.events = bucket.events.slice(-maxEvents);
   }
-  pending[tabId] = bucket;
+  pending[key] = bucket;
   return bucket;
+}
+
+/** Remove every pending bucket of a tab. Returns true if any was removed. */
+export function dropTabBuckets(pending, tabId) {
+  let removed = false;
+  for (const key of Object.keys(pending)) {
+    if (bucketTabId(key) === String(tabId)) {
+      delete pending[key];
+      removed = true;
+    }
+  }
+  return removed;
 }
 
 /* ---------- batches and signing ---------- */
@@ -265,6 +312,34 @@ export function buildBatch({ studentId, assignmentId, sessionId, events, now, uu
       payload: event.payload ?? {},
     })),
   };
+}
+
+/** Split a list into consecutive chunks of at most `size` items. */
+export function chunkEvents(events, size = MAX_BATCH_EVENTS) {
+  const chunks = [];
+  for (let i = 0; i < events.length; i += size) {
+    chunks.push(events.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Halve a batch the API refused as too large (413). Each half gets a new
+ * batchId (the API de-duplicates by id, and the contents differ) but keeps
+ * the events, their ids and createdAt. Returns null for a single-event batch,
+ * which cannot get any smaller.
+ */
+export function splitBatch(batch, uuid) {
+  if (batch.events.length <= 1) {
+    return null;
+  }
+  const makeId = uuid ?? (() => crypto.randomUUID());
+  const middle = Math.ceil(batch.events.length / 2);
+  return [batch.events.slice(0, middle), batch.events.slice(middle)].map((events) => ({
+    ...batch,
+    batchId: makeId(),
+    events,
+  }));
 }
 
 /** The exact JSON the API re-serialises and verifies (key order matters). */
@@ -324,6 +399,7 @@ export async function signBatch(batch, jwk, subtle = crypto.subtle) {
  *  ok      - accepted (202, or an idempotent replay)
  *  reauth  - the bearer token was rejected: keep the batch, ask to sign in
  *  resign  - the signature was rejected: new key, try again (bounded)
+ *  split   - too large (413): halve the batch and upload both halves
  *  drop    - permanently rejected (unknown assignment, someone else's batch...)
  *  retry   - transient (network, 408, 429, 5xx): back off
  */
@@ -339,6 +415,9 @@ export function classifyUploadResponse(status, code) {
   }
   if (status === 400 && code === "INVALID_SIGNATURE") {
     return "resign";
+  }
+  if (status === 413) {
+    return "split";
   }
   if (status === 408 || status === 429 || status >= 500) {
     return "retry";

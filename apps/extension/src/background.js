@@ -12,10 +12,12 @@ import {
   aiTabSwitchEvent,
   applyEvents,
   buildBatch,
+  chunkEvents,
   classifyUploadResponse,
   computeScore,
   createLock,
   documentKey,
+  dropTabBuckets,
   effectiveOrigins,
   emptySession,
   generateSigningJwk,
@@ -32,6 +34,7 @@ import {
   retryDelayMs,
   sanitizeContentEvents,
   signBatch,
+  splitBatch,
   DEFAULT_API_BASE_URL,
 } from "./lib.js";
 
@@ -207,6 +210,7 @@ async function handleTelemetry(message, sender) {
     addToBucket(pending, tabId, {
       sessionId: session.sessionId,
       ownerId: auth.studentId,
+      assignmentId: session.assignmentId,
       events,
       maxEvents: MAX_QUEUE_EVENTS,
     });
@@ -220,14 +224,12 @@ async function handleTelemetry(message, sender) {
 
 /** Turn pending buckets owned by the signed-in student into queued batches. */
 async function enqueueBatches(settings, auth) {
-  const origins = effectiveOrigins(settings);
   const pending = await loadPendingEvents();
-  const sessions = await loadSessions();
   const queue = await loadQueue();
 
-  for (const [tabId, bucket] of Object.entries(pending)) {
+  for (const [key, bucket] of Object.entries(pending)) {
     if (!bucket?.events?.length) {
-      delete pending[tabId];
+      delete pending[key];
       continue;
     }
     // Captured under another account (or signed out): never upload it as
@@ -236,21 +238,25 @@ async function enqueueBatches(settings, auth) {
       continue;
     }
 
-    const session = sessions[tabId];
-    const assignmentId = session?.assignmentId ?? null;
-    if (!assignmentId || !isMonitoredUrl(session.url, origins)) {
-      // Sessions not attached to an assignment stay local only.
+    // The assignment the events were captured for (only monitored pages get
+    // one). Events captured without one stay local only.
+    const assignmentId = bucket.assignmentId ?? null;
+    if (!assignmentId) {
       continue;
     }
 
-    const batch = buildBatch({
-      studentId: auth.studentId,
-      assignmentId,
-      sessionId: bucket.sessionId,
-      events: bucket.events,
-    });
-    queue.push({ batch, attempts: 0, nextAttemptAt: 0, signatureFailures: 0 });
-    delete pending[tabId];
+    // Several modest batches rather than one huge one: a backlog built up
+    // while signed out can hold thousands of events.
+    for (const events of chunkEvents(bucket.events)) {
+      const batch = buildBatch({
+        studentId: auth.studentId,
+        assignmentId,
+        sessionId: bucket.sessionId,
+        events,
+      });
+      queue.push({ batch, attempts: 0, nextAttemptAt: 0, signatureFailures: 0 });
+    }
+    delete pending[key];
   }
 
   if (queue.length > MAX_PENDING_BATCHES) {
@@ -305,6 +311,21 @@ async function applyOutcome(batchId, outcome, status, auth) {
         queue.splice(index, 1);
         patch.lastError = "Batch dropped: signature rejected";
       }
+    }
+  } else if (outcome === "split") {
+    // Too large for the API: replace it with two halves, uploaded next.
+    const halves = item ? splitBatch(item.batch) : null;
+    if (halves) {
+      queue.splice(
+        index,
+        1,
+        ...halves.map((batch) => ({ batch, attempts: 0, nextAttemptAt: 0, signatureFailures: 0 })),
+      );
+    } else {
+      if (item) {
+        queue.splice(index, 1);
+      }
+      patch.lastError = "Batch dropped: too large to upload";
     }
   } else if (outcome === "drop") {
     if (item) {
@@ -440,6 +461,15 @@ function syncContentScripts() {
 
 /* ---------- popup: per-document assignment links ---------- */
 
+/** Whether the student granted the extension access to this page's origin. */
+async function hasHostAccess(url) {
+  try {
+    return await chrome.permissions.contains({ origins: [originMatchPattern(url)] });
+  } catch {
+    return false;
+  }
+}
+
 /** Session, monitoring state and assignment link for the popup's tab. */
 async function describeTab(tabId) {
   const [sessions, settings, auth, tab] = await Promise.all([
@@ -452,7 +482,8 @@ async function describeTab(tabId) {
   const link = await linkFor(documentKey(url), auth.studentId);
   return {
     session: sessions[tabId] ?? null,
-    monitored: isMonitoredUrl(url, effectiveOrigins(settings)),
+    // Listed in settings is not enough: without host access nothing is captured.
+    monitored: isMonitoredUrl(url, effectiveOrigins(settings)) && (await hasHostAccess(url)),
     loggedIn: Boolean(auth.token),
     link,
   };
@@ -506,7 +537,7 @@ async function setAssignmentLink(tabId, assignmentId, title) {
   }
   const url = tab?.url ?? "";
   const docKey = documentKey(url);
-  if (!docKey || !isMonitoredUrl(url, effectiveOrigins(settings))) {
+  if (!docKey || !isMonitoredUrl(url, effectiveOrigins(settings)) || !(await hasHostAccess(url))) {
     return { ok: false, reason: "site-not-allowed" };
   }
 
@@ -606,7 +637,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       delete sessions[message.tabId];
       await saveSessions(sessions);
       const pending = await loadPendingEvents();
-      delete pending[message.tabId];
+      dropTabBuckets(pending, message.tabId);
       await savePendingEvents(pending);
     }).then(() => sendResponse({ ok: true }));
     return true;
@@ -652,6 +683,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
       addToBucket(pending, targetId, {
         sessionId: session.sessionId,
         ownerId: auth.studentId,
+        assignmentId: session.assignmentId,
         events: [aiTabSwitchEvent(host)],
         maxEvents: MAX_QUEUE_EVENTS,
       });
@@ -674,8 +706,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
           await saveSessions(sessions);
         }
         const pending = await loadPendingEvents();
-        if (pending[tabId]) {
-          delete pending[tabId];
+        if (dropTabBuckets(pending, tabId)) {
           await savePendingEvents(pending);
         }
       }),

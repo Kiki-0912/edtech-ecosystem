@@ -12,7 +12,7 @@ A converted Word copy is available at [`Project_Proposal.docx`](./Project_Propos
 | Area | Status |
 | --- | --- |
 | API (`apps/api`) | Working Fastify 5 + TypeScript service backed by PostgreSQL (`DATABASE_URL`), with a seeded in-memory fallback; auth uses scrypt passwords, HMAC-signed tokens, and SMS verification codes |
-| Browser extension (`apps/extension`) | Manifest v0.2.0: consent-gated telemetry, signed batch upload to the API, options page with account login, retry queue |
+| Browser extension (`apps/extension`) | Version 1.0.0 (Firefox and Chrome): consent-gated telemetry, signed batch upload to the API, options page with account login, retry queue |
 | Flutter app (`apps/app`) | Login / signup / SMS verification, auth-gated routing, live courses, calendar, chat, integrity screens; also builds as a standalone offline Android APK with admin calendar editing, students, departments, attendance, notes and Excel import/export |
 | Rust core (`crates/telemetry-core`) | Event model, effort scoring, integrity flags, and unit tests; not yet compiled in this environment |
 
@@ -100,7 +100,7 @@ Supported AI hosts: `chatgpt.com`, `chat.openai.com`, `claude.ai`,
 
 #### Monitoring Google Docs (or any allowed site)
 
-1. In the extension settings (section 3), add the site, e.g. `https://docs.google.com`, and allow access when the browser asks.
+1. In the extension settings (section 3), `https://docs.google.com` is listed by default: click **Save sites** and allow access when the browser asks. Add other sites the same way, one per line.
 2. Open the document, click the Integrity Lens icon and pick the assignment under **This document is for**. The link is remembered per document (Google Docs/Sheets/Slides by file id).
 3. Write as usual. Typing in editors that use inner frames (Google Docs) is captured; only timing and counts are recorded, never content.
 
@@ -369,9 +369,33 @@ Vercel project is linked to the repository root, change its Root Directory under
 
 ### Load the extension
 
-1. Open `chrome://extensions`.
-2. Enable **Developer mode**.
-3. Choose **Load unpacked** and select `apps/extension`.
+The extension talks to the live API (`https://edutech-ecosystem-api.vercel.app`)
+by default; change **API base URL** in its settings to use a local API.
+
+- **Chrome/Edge:** open `chrome://extensions`, enable **Developer mode**, choose
+  **Load unpacked** and select `apps/extension`.
+- **Firefox:** open `about:debugging#/runtime/this-firefox`, choose **Load
+  Temporary Add-on…** and pick `apps/extension/manifest.json`.
+
+### Package the extension for the stores
+
+```bash
+node apps/extension/build.mjs
+```
+
+This writes, with no dependencies:
+
+- `apps/extension/dist/integrity-lens-<version>-firefox.xpi`, which you upload to
+  [addons.mozilla.org](https://addons.mozilla.org/developers/) (choose "On your
+  own" for a signed `.xpi` to hand out, or "On this site" for a public listing).
+- `apps/extension/dist/integrity-lens-<version>-chrome.zip` for the Chrome Web
+  Store or Edge Add-ons.
+
+Each gets a manifest trimmed to its browser. Bump `version` in
+`apps/extension/manifest.json` before every new upload. The privacy policy the
+stores ask for is at `https://edutech-ecosystem.vercel.app/privacy.html`
+(`apps/app/web/privacy.html`). To check a package the way Mozilla does, run
+`npx web-ext lint --source-dir <unzipped .xpi>`.
 
 The settings page opens on first install: sign in with a seeded account
 (e.g. `+15550001002` / `password123`), then enable monitoring consent. Open any
