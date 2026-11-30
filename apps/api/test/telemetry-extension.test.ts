@@ -9,8 +9,10 @@ import {
   addToBucket,
   aiTabSwitchEvent,
   canonicalBatch,
+  chunkEvents,
   classifyUploadResponse,
   createLock,
+  dropTabBuckets,
   effectiveOrigins,
   isMonitoredUrl,
   latestActiveSession,
@@ -21,8 +23,11 @@ import {
   queueStats,
   retryDelayMs,
   sanitizeContentEvents,
+  splitBatch,
+  MAX_BATCH_EVENTS,
   RETRY_MAX_MS,
 } from "../../extension/src/lib.js";
+import { chromeManifest, firefoxManifest, zip } from "../../extension/build.mjs";
 
 const EXT = new URL("../../extension/", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, EXT), "utf8");
@@ -122,6 +127,37 @@ describe("extension signing key and upload outcomes", () => {
     assert.equal(classifyUploadResponse(0, null), "retry");
     assert.equal(classifyUploadResponse(429, null), "retry");
     assert.equal(classifyUploadResponse(503, null), "retry");
+    assert.equal(classifyUploadResponse(413, "BATCH_TOO_LARGE"), "split");
+    assert.equal(classifyUploadResponse(413, "PAYLOAD_TOO_LARGE"), "split");
+  });
+
+  test("backlogs are chunked into modest batches", () => {
+    const events = Array.from({ length: 2 * MAX_BATCH_EVENTS + 1 }, (_, i) => i);
+    const chunks = chunkEvents(events);
+    assert.deepEqual(
+      chunks.map((chunk) => chunk.length),
+      [MAX_BATCH_EVENTS, MAX_BATCH_EVENTS, 1],
+    );
+    assert.deepEqual(chunks.flat(), events);
+    assert.deepEqual(chunkEvents([]), []);
+  });
+
+  test("a refused batch splits into two new batches with the same events", () => {
+    let n = 0;
+    const uuid = () => `id-${++n}`;
+    const batch = {
+      batchId: "orig",
+      studentId: "s",
+      assignmentId: "a",
+      createdAt: "2026-11-25T00:00:00.000Z",
+      events: [{ id: "e1" }, { id: "e2" }, { id: "e3" }],
+    };
+    const halves = splitBatch(batch, uuid);
+    assert.ok(halves);
+    assert.deepEqual(halves.map((h) => h.batchId), ["id-1", "id-2"]);
+    assert.deepEqual(halves.flatMap((h) => h.events), batch.events);
+    assert.ok(halves.every((h) => h.createdAt === batch.createdAt && h.studentId === "s"));
+    assert.equal(splitBatch({ ...batch, events: [{ id: "e1" }] }, uuid), null);
   });
 
   test("backoff doubles and is capped", () => {
@@ -177,7 +213,7 @@ describe("extension event handling", () => {
       events: [aiTabSwitchEvent("claude.ai", "2026-01-01T00:00:00Z")],
       maxEvents: 10,
     });
-    assert.deepEqual(pending["7"].events, [
+    assert.deepEqual(Object.values(pending)[0].events, [
       { type: "ai_tab_switch", payload: { host: "claude.ai" }, occurredAt: "2026-01-01T00:00:00Z" },
     ]);
   });
@@ -199,6 +235,31 @@ describe("extension queue is partitioned by account", () => {
     const bucket = add("u-student-2", 2);
     assert.equal(bucket.ownerId, "u-student-2");
     assert.equal(bucket.events.length, 2, "student 1's events are not uploaded as student 2");
+    assert.equal(Object.keys(pending).length, 2, "student 1's events are kept, not dropped");
+  });
+
+  test("events stay with the assignment they were captured for", () => {
+    const pending: Record<string, { assignmentId: string | null; events: unknown[] }> = {};
+    const add = (assignmentId: string | null, n: number) =>
+      addToBucket(pending, 4, {
+        sessionId: "s",
+        ownerId: "u-student-1",
+        assignmentId,
+        events: Array.from({ length: n }, () => ({ type: "keystroke" })),
+        maxEvents: 100,
+      });
+    add("a-001", 3); // typed in doc X, linked to a-001
+    add("a-002", 2); // then doc Y, linked to a-002, in the same tab
+    add(null, 1); // then an unlinked doc
+    const byAssignment = Object.fromEntries(
+      Object.values(pending).map((bucket) => [String(bucket.assignmentId), bucket.events.length]),
+    );
+    assert.deepEqual(byAssignment, { "a-001": 3, "a-002": 2, null: 1 });
+
+    addToBucket(pending, 5, { sessionId: "t", ownerId: "u-student-1", assignmentId: "a-001", events: [{}], maxEvents: 9 });
+    assert.equal(dropTabBuckets(pending, 4), true);
+    assert.equal(Object.keys(pending).length, 1, "only tab 5's bucket is left");
+    assert.equal(dropTabBuckets(pending, 4), false);
   });
 
   test("only the signed-in student's batches upload or count", () => {
@@ -217,13 +278,17 @@ describe("extension queue is partitioned by account", () => {
 /* ---------- monitored origins ---------- */
 
 describe("extension monitored origins", () => {
-  test("uploads default to the API origin only", () => {
+  test("monitoring defaults to Google Docs only", () => {
     const origins = effectiveOrigins({ apiBaseUrl: "http://localhost:4000/" });
-    assert.deepEqual(origins, ["http://localhost:4000"]);
-    assert.equal(isMonitoredUrl("http://localhost:4000/a?assignmentId=a-001", origins), true);
+    assert.deepEqual(origins, ["https://docs.google.com"]);
+    assert.equal(isMonitoredUrl("https://docs.google.com/document/d/x/edit", origins), true);
     assert.equal(isMonitoredUrl("https://evil.example/?assignmentId=a-001", origins), false);
-    assert.equal(isMonitoredUrl("http://localhost:4001/", origins), false);
+    assert.equal(isMonitoredUrl("http://docs.google.com/", origins), false);
     assert.equal(isMonitoredUrl("not a url", origins), false);
+  });
+
+  test("an empty saved list monitors nothing", () => {
+    assert.deepEqual(effectiveOrigins({ allowedOrigins: [] }), []);
   });
 
   test("configured origins replace the default and are normalised", () => {
@@ -272,7 +337,9 @@ describe("extension manifest and service worker", () => {
 
   test("host permissions cover the real API origins (and /health)", () => {
     assert.ok(manifest.host_permissions.includes("http://localhost:4000/*"));
-    assert.ok(manifest.host_permissions.includes("https://edtech-ecosystem-api.netlify.app/*"));
+    assert.ok(manifest.host_permissions.includes("https://edutech-ecosystem-api.vercel.app/*"));
+    assert.equal(manifest.browser_specific_settings.gecko.id, "integrity-lens@edtech-ecosystem");
+    assert.ok(manifest.browser_specific_settings.gecko.data_collection_permissions.required.length);
     assert.ok(manifest.permissions.includes("alarms"));
     assert.ok(manifest.permissions.includes("scripting"));
   });
@@ -294,5 +361,30 @@ describe("extension manifest and service worker", () => {
   test("the options Flush button runs a real flush", () => {
     assert.match(read("src/options.js"), /type: "flush-now"/);
     assert.match(background, /message\?\.type === "flush-now"/);
+  });
+
+  test("store packages get a manifest trimmed to their browser", () => {
+    const firefox = firefoxManifest(manifest);
+    assert.equal(firefox.background.service_worker, undefined);
+    assert.deepEqual(firefox.background.scripts, ["src/background.js"]);
+    assert.equal(firefox.minimum_chrome_version, undefined);
+    const chrome = chromeManifest(manifest);
+    assert.equal(chrome.background.service_worker, "src/background.js");
+    assert.equal(chrome.background.scripts, undefined);
+    assert.equal(chrome.browser_specific_settings, undefined);
+    assert.ok(manifest.background.service_worker, "the source manifest is not modified");
+  });
+
+  test("the packager writes a well-formed zip", () => {
+    const archive = zip([
+      { name: "manifest.json", data: Buffer.from("{}") },
+      { name: "src/a.js", data: Buffer.from("x".repeat(500)) },
+    ]);
+    assert.equal(archive.readUInt32LE(0), 0x04034b50, "starts with a local file header");
+    const end = archive.length - 22;
+    assert.equal(archive.readUInt32LE(end), 0x06054b50, "ends with the directory record");
+    assert.equal(archive.readUInt16LE(end + 10), 2, "two entries");
+    const centralAt = archive.readUInt32LE(end + 16);
+    assert.equal(archive.readUInt32LE(centralAt), 0x02014b50);
   });
 });

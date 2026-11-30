@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Integrity Lens privacy policy · Edu-tech Ecosystem</title>
+  <meta name="description" content="What the Integrity Lens browser extension records, what it never records, where the data goes and who can see it.">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <style>
+    :root { color-scheme: light dark; --fg: #1d2430; --muted: #5b6575; --bg: #fbfbfd; --line: #e3e6ec; --accent: #3557d6; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e8ebf2; --muted: #a3abba; --bg: #12151c; --line: #2a303c; --accent: #8aa2ff; } }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 48px 24px 64px; }
+    h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 4px; }
+    h2 { font-size: 1.15rem; margin: 32px 0 8px; }
+    p, li { color: var(--fg); }
+    .meta { color: var(--muted); margin: 0 0 24px; }
+    ul { padding-left: 1.2rem; }
+    li { margin: 4px 0; }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+    th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; font-size: .9rem; }
+    a { color: var(--accent); }
+    code { font-size: .92em; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Integrity Lens privacy policy</h1>
+  <p class="meta">Browser extension for Edu-tech Ecosystem · Last updated 30 November 2026</p>
+
+  <p>Integrity Lens helps teachers see <em>how</em> an assignment was written, not <em>what</em> was
+    written. It measures the writing process (typing rhythm, pastes, cursor movement and switches to
+    AI chat websites) and turns it into an effort score for the student and their teacher.</p>
+
+  <h2>Nothing happens until you agree</h2>
+  <p>The extension records nothing until you tick the consent box in its settings. You can untick it
+    at any time; recording stops immediately. It only runs on the websites you list in its settings
+    (Google Docs by default) and only after your browser asks you to allow access to them.</p>
+
+  <h2>What is recorded</h2>
+  <table>
+    <tr><th>Data</th><th>What exactly</th></tr>
+    <tr><td>Typing rhythm</td><td>The time in milliseconds between key presses. Not which key was pressed.</td></tr>
+    <tr><td>Pastes</td><td>The number of characters pasted. Not the pasted text.</td></tr>
+    <tr><td>Cursor movement</td><td>The distance the mouse moved, sampled twice a second. Not where it pointed.</td></tr>
+    <tr><td>AI site switches</td><td>The name of an AI chat website (for example <code>chatgpt.com</code> or
+      <code>claude.ai</code>) when you switch to its tab during a writing session. Not what you do there.</td></tr>
+    <tr><td>Session details</td><td>When the events happened, the assignment you linked the document to, and a random session id.</td></tr>
+    <tr><td>Sign-in</td><td>Your Edu-tech email or phone and password are sent only to the Edu-tech server to sign in.
+      The extension keeps the sign-in token it gets back, never your password.</td></tr>
+  </table>
+
+  <h2>What is never recorded</h2>
+  <ul>
+    <li>The words you type, the contents of the page or document, or anything you paste.</li>
+    <li>Anything typed in password fields, hidden fields, or parts of a page marked as sensitive.</li>
+    <li>Your browsing history. The only website names recorded are the AI chat sites listed above.</li>
+  </ul>
+
+  <h2>Where the data goes</h2>
+  <p>Recorded events are signed and uploaded only to the Edu-tech Ecosystem server
+    (<code>edutech-ecosystem-api.vercel.app</code>), and only for documents you linked to an assignment.
+    Everything else stays in your browser and is deleted when you close the tab. Data is never sold,
+    shared with advertisers or used for anything other than your coursework.</p>
+
+  <h2>Who can see it</h2>
+  <ul>
+    <li><strong>You</strong>, in the extension and in the Edu-tech app.</li>
+    <li><strong>The teachers of the course</strong> the assignment belongs to.</li>
+    <li><strong>Your school's Edu-tech administrators.</strong></li>
+  </ul>
+
+  <h2>Keeping and deleting your data</h2>
+  <p>Uploaded data is kept while your school uses Edu-tech Ecosystem for the course. To have it
+    deleted, ask your teacher or your school's Edu-tech administrator. Removing the extension deletes
+    everything it stored in your browser.</p>
+
+  <h2>Questions</h2>
+  <p>Contact your teacher or your school's Edu-tech administrator.</p>
+</main>
+</body>
+</html>

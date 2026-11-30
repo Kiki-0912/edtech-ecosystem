@@ -7,6 +7,31 @@ import {
   parseOrigins,
 } from "./lib.js";
 
+/** Origins in the list the student hasn't granted access to yet. */
+async function ungranted(origins) {
+  const missing = [];
+  for (const origin of origins) {
+    if (!(await chrome.permissions.contains({ origins: [originMatchPattern(origin)] }))) {
+      missing.push(origin);
+    }
+  }
+  return missing;
+}
+
+async function showMonitoring(settings, kind) {
+  const origins = effectiveOrigins(settings);
+  const missing = await ungranted(origins);
+  if (missing.length) {
+    setStatus(
+      elements.originsStatus,
+      `Click "Save sites" and allow access to start monitoring ${missing.join(", ")}.`,
+      "err",
+    );
+    return;
+  }
+  setStatus(elements.originsStatus, `Monitoring: ${origins.join(", ") || "no sites"}`, kind);
+}
+
 const SETTINGS_KEY = "settings";
 const AUTH_KEY = "auth";
 
@@ -80,14 +105,8 @@ async function loadState() {
   const auth = localStored[AUTH_KEY] ?? {};
 
   elements.apiUrl.value = settings.apiBaseUrl ?? DEFAULT_API_BASE_URL;
-  elements.allowedOrigins.value = Array.isArray(settings.allowedOrigins)
-    ? settings.allowedOrigins.join("\n")
-    : "";
-  setStatus(
-    elements.originsStatus,
-    `Monitoring: ${effectiveOrigins(settings).join(", ") || "no sites"}`,
-    null,
-  );
+  elements.allowedOrigins.value = effectiveOrigins(settings).join("\n");
+  await showMonitoring(settings, null);
   elements.consent.checked = Boolean(settings.consentEnabled);
 
   if (auth.studentName) {
@@ -222,17 +241,18 @@ elements.saveOrigins.addEventListener("click", async () => {
   // Before any await: the permission prompt needs this click's gesture.
   const access = requestOrigins(wanted);
   const granted = await access;
-  // An empty list means "use the API origin" (the default).
-  const settings = await saveSettings({ allowedOrigins: granted.length ? granted : undefined });
+  const settings = await saveSettings({ allowedOrigins: granted });
   elements.allowedOrigins.value = granted.join("\n");
   const skipped = wanted.filter((origin) => !granted.includes(origin));
-  setStatus(
-    elements.originsStatus,
-    skipped.length
-      ? `Access not granted for ${skipped.join(", ")}. Monitoring: ${effectiveOrigins(settings).join(", ")}`
-      : `Monitoring: ${effectiveOrigins(settings).join(", ") || "no sites"}`,
-    skipped.length ? "err" : "ok",
-  );
+  if (skipped.length) {
+    setStatus(
+      elements.originsStatus,
+      `Access not granted for ${skipped.join(", ")}. Monitoring: ${granted.join(", ") || "no sites"}`,
+      "err",
+    );
+  } else {
+    await showMonitoring(settings, "ok");
+  }
 });
 
 async function refreshStats() {
