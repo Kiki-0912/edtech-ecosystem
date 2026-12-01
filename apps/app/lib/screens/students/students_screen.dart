@@ -51,9 +51,8 @@ class _StudentsScreenState extends State<StudentsScreen> {
       var students = results[0] as List<Map<String, dynamic>>;
       if (!user.isAdmin) {
         final ids = courses.map((c) => c.id).toSet();
-        students = students
-            .where((s) => _courseIds(s).any(ids.contains))
-            .toList();
+        students =
+            students.where((s) => _courseIds(s).any(ids.contains)).toList();
       }
       students.sort(
         (a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()),
@@ -98,8 +97,8 @@ class _StudentsScreenState extends State<StudentsScreen> {
       s['displayName']?.toString() ?? '';
 
   static List<String> _courseIds(Map<String, dynamic> s) => List<String>.from(
-    (s['courseIds'] as List?)?.map((e) => e.toString()) ?? const <String>[],
-  );
+        (s['courseIds'] as List?)?.map((e) => e.toString()) ?? const <String>[],
+      );
 
   List<Map<String, dynamic>> get _filtered {
     final q = _query.trim().toLowerCase();
@@ -137,8 +136,7 @@ class _StudentsScreenState extends State<StudentsScreen> {
       return;
     }
     final from = current.length == 1 ? current.first : null;
-    final code =
-        _departments
+    final code = _departments
             .where((d) => d['id'] == departmentId)
             .firstOrNull?['code'] ??
         'department';
@@ -347,8 +345,8 @@ class _StudentsScreenState extends State<StudentsScreen> {
                       ),
                       moveTargets: [
                         for (final d in _departments)
-                          if (!(_studentDepartments[filtered[i]['id']
-                                      .toString()] ??
+                          if (!(_studentDepartments[
+                                      filtered[i]['id'].toString()] ??
                                   const <String>{})
                               .contains(d['id'].toString()))
                             StudentMoveTarget(
@@ -544,9 +542,8 @@ class _StudentFormState extends State<_StudentForm> {
     _phone = TextEditingController(text: s?['phone']?.toString() ?? '');
     final ids =
         (s?['courseIds'] as List?)?.map((e) => e.toString()) ?? const [];
-    _courseId = ids
-        .where((id) => widget.courses.any((c) => c.id == id))
-        .firstOrNull;
+    _courseId =
+        ids.where((id) => widget.courses.any((c) => c.id == id)).firstOrNull;
   }
 
   @override
@@ -666,11 +663,12 @@ class _StudentFormState extends State<_StudentForm> {
 Future<Map<String, dynamic>?> showStudentImport(
   BuildContext context,
   List<Course> courses,
-) => showFormSheet<Map<String, dynamic>>(
-  context,
-  title: 'Import students',
-  builder: (_) => _ImportForm(courses: courses),
-);
+) =>
+    showFormSheet<Map<String, dynamic>>(
+      context,
+      title: 'Import students',
+      builder: (_) => _ImportForm(courses: courses),
+    );
 
 class _ImportForm extends StatefulWidget {
   const _ImportForm({required this.courses});
@@ -775,7 +773,8 @@ class _ImportFormState extends State<_ImportForm> {
           maxLines: 10,
           decoration: const InputDecoration(
             labelText: 'CSV',
-            hintText: 'name,rollNumber,contact\nAyesha Khan,CIT-2026-010,+923001234567',
+            hintText:
+                'name,rollNumber,contact\nAyesha Khan,CIT-2026-010,+923001234567',
             alignLabelWithHint: true,
           ),
         ),
@@ -784,7 +783,7 @@ class _ImportFormState extends State<_ImportForm> {
           _rows.isEmpty
               ? 'No rows yet'
               : '$valid of ${_rows.length} rows ready'
-                    '${valid < _rows.length ? ' · rows missing name, roll number or contact will be skipped' : ''}',
+                  '${valid < _rows.length ? ' · rows missing name, roll number or contact will be skipped' : ''}',
           style: context.text.labelMedium,
         ),
         const SizedBox(height: AppSpacing.lg),

@@ -85,6 +85,7 @@ class _SectionsScreenState extends State<SectionsScreen> {
           isEmpty: _sections.isEmpty,
           empty: EmptyState(
             icon: Icons.groups_2_outlined,
+            illustration: IllustrationKind.nothing,
             title: 'No sections yet',
             message: admin
                 ? 'Create sections for each department year, then drag '
@@ -101,13 +102,18 @@ class _SectionsScreenState extends State<SectionsScreen> {
                 ResponsiveGrid(
                   minItemWidth: 260,
                   children: [
-                    for (final s in entry.value)
-                      SectionTile(
-                        section: s,
-                        isMine: user != null && s.teacherIds.contains(user.id),
-                        onTap: staff
-                            ? () => context.go('/sections/${s.id}')
-                            : null,
+                    for (final (i, s) in entry.value.indexed)
+                      FadeSlideIn(
+                        delay: AppMotion.delayFor(i),
+                        offset: 8,
+                        child: SectionTile(
+                          section: s,
+                          isMine:
+                              user != null && s.teacherIds.contains(user.id),
+                          onTap: staff
+                              ? () => context.go('/sections/${s.id}')
+                              : null,
+                        ),
                       ),
                   ],
                 ),

@@ -81,6 +81,7 @@ class CourseList extends StatelessWidget {
     if (courses.isEmpty) {
       return const EmptyState(
         icon: Icons.menu_book_outlined,
+        illustration: IllustrationKind.courses,
         title: 'No courses yet',
         message: 'Courses you join or teach will appear here.',
       );
@@ -271,6 +272,7 @@ class AssignmentProgressList extends StatelessWidget {
     if (items.isEmpty) {
       return const EmptyState(
         icon: Icons.assignment_turned_in_outlined,
+        illustration: IllustrationKind.caughtUp,
         title: 'No open assignments',
         message: 'New assignments and their submissions will show here.',
       );

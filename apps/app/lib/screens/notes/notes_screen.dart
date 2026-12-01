@@ -235,6 +235,7 @@ class _NotesScreenState extends State<NotesScreen> {
           isEmpty: filtered.isEmpty,
           empty: EmptyState(
             icon: Icons.sticky_note_2_outlined,
+            illustration: IllustrationKind.nothing,
             title: _notes.isEmpty ? 'No notes yet' : 'No matches',
             message: _notes.isEmpty && staff
                 ? 'Share lecture notes and reading with your class.'
@@ -243,47 +244,51 @@ class _NotesScreenState extends State<NotesScreen> {
           builder: (_) => ResponsiveGrid(
             minItemWidth: 300,
             children: [
-              for (final n in filtered)
-                AppCard(
-                  key: Key('note-${n.id}'),
-                  onTap: () => _open(n),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          StatusBadge(label: n.courseCode, tone: Tone.accent),
-                          const Spacer(),
-                          Text(_dateLabel(n.updatedAt),
-                              style: context.text.bodySmall),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(n.title,
-                          style: context.text.titleMedium,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis),
-                      if (n.bookName.isNotEmpty) ...[
-                        const SizedBox(height: AppSpacing.xxs),
+              for (final (i, n) in filtered.indexed)
+                FadeSlideIn(
+                  delay: AppMotion.delayFor(i),
+                  offset: 8,
+                  child: AppCard(
+                    key: Key('note-${n.id}'),
+                    onTap: () => _open(n),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Row(
                           children: [
-                            Icon(Icons.menu_book_outlined,
-                                size: 14, color: context.colors.textMuted),
-                            const SizedBox(width: AppSpacing.xxs),
-                            Expanded(
-                              child: Text(n.bookName,
-                                  style: context.text.bodySmall,
-                                  overflow: TextOverflow.ellipsis),
-                            ),
+                            StatusBadge(label: n.courseCode, tone: Tone.accent),
+                            const Spacer(),
+                            Text(_dateLabel(n.updatedAt),
+                                style: context.text.bodySmall),
                           ],
                         ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(n.title,
+                            style: context.text.titleMedium,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis),
+                        if (n.bookName.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxs),
+                          Row(
+                            children: [
+                              Icon(Icons.menu_book_outlined,
+                                  size: 14, color: context.colors.textMuted),
+                              const SizedBox(width: AppSpacing.xxs),
+                              Expanded(
+                                child: Text(n.bookName,
+                                    style: context.text.bodySmall,
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(n.content,
+                            style: context.text.bodyMedium,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis),
                       ],
-                      const SizedBox(height: AppSpacing.xs),
-                      Text(n.content,
-                          style: context.text.bodyMedium,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis),
-                    ],
+                    ),
                   ),
                 ),
             ],

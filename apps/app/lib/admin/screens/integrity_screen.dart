@@ -81,6 +81,7 @@ class _AdminIntegrityScreenState extends State<AdminIntegrityScreen> {
           isEmpty: _rows.isEmpty,
           empty: EmptyState(
             icon: Icons.verified_user_outlined,
+            illustration: IllustrationKind.caughtUp,
             title: _flaggedOnly ? 'Nothing flagged' : 'No reports yet',
             message: _flaggedOnly
                 ? 'No effort report has an integrity flag.'
@@ -92,7 +93,11 @@ class _AdminIntegrityScreenState extends State<AdminIntegrityScreen> {
               children: [
                 for (var i = 0; i < _rows.length; i++) ...[
                   if (i > 0) const Divider(),
-                  _IntegrityRowTile(row: _rows[i]),
+                  FadeSlideIn(
+                    delay: AppMotion.delayFor(i),
+                    offset: 8,
+                    child: _IntegrityRowTile(row: _rows[i]),
+                  ),
                 ],
               ],
             ),

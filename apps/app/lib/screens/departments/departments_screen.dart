@@ -271,21 +271,25 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
                 ResponsiveGrid(
                   minItemWidth: 300,
                   children: [
-                    for (final d in shown)
-                      StudentDropZone(
-                        key: Key('department-drop-${d['id']}'),
-                        onAccept: (data) =>
-                            _moveStudent(data, d['id'].toString()),
-                        canAccept: (data) =>
-                            data.fromDepartmentId != d['id'].toString(),
-                        builder: (context, active) => _DepartmentCard(
-                          department: d,
-                          members: _members[d['id'].toString()] ?? const [],
-                          highlighted: active,
-                          chipFor: (m) => _studentChip(m, d['id'].toString()),
-                          onOpen: () => _openMembers(d),
-                          onEdit: () => _openForm(d),
-                          onDelete: () => _delete(d),
+                    for (final (i, d) in shown.indexed)
+                      FadeSlideIn(
+                        delay: AppMotion.delayFor(i),
+                        offset: 8,
+                        child: StudentDropZone(
+                          key: Key('department-drop-${d['id']}'),
+                          onAccept: (data) =>
+                              _moveStudent(data, d['id'].toString()),
+                          canAccept: (data) =>
+                              data.fromDepartmentId != d['id'].toString(),
+                          builder: (context, active) => _DepartmentCard(
+                            department: d,
+                            members: _members[d['id'].toString()] ?? const [],
+                            highlighted: active,
+                            chipFor: (m) => _studentChip(m, d['id'].toString()),
+                            onOpen: () => _openMembers(d),
+                            onEdit: () => _openForm(d),
+                            onDelete: () => _delete(d),
+                          ),
                         ),
                       ),
                   ],

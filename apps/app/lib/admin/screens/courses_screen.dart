@@ -172,6 +172,7 @@ class _AdminCoursesScreenState extends State<AdminCoursesScreen> {
           isEmpty: filtered.isEmpty,
           empty: EmptyState(
             icon: Icons.menu_book_outlined,
+            illustration: IllustrationKind.courses,
             title: _courses.isEmpty ? 'No courses yet' : 'No matches',
             message: _courses.isEmpty
                 ? 'Create a course and assign a teacher to it.'
@@ -183,32 +184,36 @@ class _AdminCoursesScreenState extends State<AdminCoursesScreen> {
               children: [
                 for (var i = 0; i < filtered.length; i++) ...[
                   if (i > 0) const Divider(),
-                  StudentDropZone(
-                    key: Key('course-drop-${filtered[i].id}'),
-                    onAccept: (data) => _moveStudent(data, filtered[i].id),
-                    canAccept: (data) => data.fromCourseId != filtered[i].id,
-                    builder: (context, active) => ColoredBox(
-                      color: active
-                          ? context.colors.accentSoft
-                          : Colors.transparent,
-                      child: _CourseRow(
-                        course: filtered[i],
-                        students: [
-                          for (final id in filtered[i].studentIds)
-                            if (_users.where((u) => u.id == id).firstOrNull
-                                case final u?)
-                              u,
-                        ],
-                        moveTargets: [
-                          for (final c in _courses)
-                            if (c.id != filtered[i].id)
-                              StudentMoveTarget(
-                                  id: c.id, label: '${c.code} · ${c.title}'),
-                        ],
-                        onMove: _moveStudent,
-                        onEdit: () => _openForm(filtered[i]),
-                        onRoster: () => _openRoster(filtered[i]),
-                        onDelete: () => _delete(filtered[i]),
+                  FadeSlideIn(
+                    delay: AppMotion.delayFor(i),
+                    offset: 8,
+                    child: StudentDropZone(
+                      key: Key('course-drop-${filtered[i].id}'),
+                      onAccept: (data) => _moveStudent(data, filtered[i].id),
+                      canAccept: (data) => data.fromCourseId != filtered[i].id,
+                      builder: (context, active) => ColoredBox(
+                        color: active
+                            ? context.colors.accentSoft
+                            : Colors.transparent,
+                        child: _CourseRow(
+                          course: filtered[i],
+                          students: [
+                            for (final id in filtered[i].studentIds)
+                              if (_users.where((u) => u.id == id).firstOrNull
+                                  case final u?)
+                                u,
+                          ],
+                          moveTargets: [
+                            for (final c in _courses)
+                              if (c.id != filtered[i].id)
+                                StudentMoveTarget(
+                                    id: c.id, label: '${c.code} · ${c.title}'),
+                          ],
+                          onMove: _moveStudent,
+                          onEdit: () => _openForm(filtered[i]),
+                          onRoster: () => _openRoster(filtered[i]),
+                          onDelete: () => _delete(filtered[i]),
+                        ),
                       ),
                     ),
                   ),

@@ -202,6 +202,7 @@ class _IntegrityScreenState extends State<IntegrityScreen> {
           isEmpty: _assignments.isEmpty,
           empty: const EmptyState(
             icon: Icons.assignment_outlined,
+            illustration: IllustrationKind.nothing,
             title: 'No assignments yet',
             message: 'Integrity reports appear once you have assignments.',
           ),

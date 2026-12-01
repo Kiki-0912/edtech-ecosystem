@@ -129,7 +129,12 @@ class _SectionDetailScreenState extends State<SectionDetailScreen> {
                         minItemWidth: 200,
                         spacing: AppSpacing.sm,
                         children: [
-                          for (final s in _students) StudentTile(student: s),
+                          for (final (i, s) in _students.indexed)
+                            FadeSlideIn(
+                              delay: AppMotion.delayFor(i),
+                              offset: 8,
+                              child: StudentTile(student: s),
+                            ),
                         ],
                       ),
               ),

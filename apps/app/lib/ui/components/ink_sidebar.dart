@@ -78,8 +78,9 @@ class _InkSidebarState extends State<InkSidebar> {
       child: SafeArea(
         child: LayoutBuilder(builder: (context, constraints) {
           // Labels show only once there is room, so the row never overflows
-          // while the width animates.
-          final wide = constraints.maxWidth > 180;
+          // while the width animates: the logo, name and badge need nearly
+          // the full width, so wait until the sidebar is almost open.
+          final wide = constraints.maxWidth >= InkSidebar.expandedWidth - 16;
           return Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
