@@ -6,6 +6,7 @@ import 'package:edtech_app/models/section.dart';
 import 'package:edtech_app/screens/departments/departments_screen.dart';
 import 'package:edtech_app/screens/materials/materials_screen.dart';
 import 'package:edtech_app/screens/sections/department_structure_screen.dart';
+import 'package:edtech_app/screens/sections/sections_screen.dart';
 import 'package:edtech_app/services/api_service.dart';
 import 'package:edtech_app/services/offline_client.dart';
 import 'package:edtech_app/theme_controller.dart';
@@ -450,6 +451,20 @@ void main() {
   });
 
   group('screens', () {
+    testWidgets('redesign: sections and videos rows fade in', (tester) async {
+      final auth = await _signedIn('u-admin-1', 'admin');
+      await _pump(tester, auth, const SectionsScreen());
+      final tile = find.byType(SectionTile).first;
+      expect(find.ancestor(of: tile, matching: find.byType(FadeSlideIn)),
+          findsWidgets);
+
+      await _pump(tester, auth, const MaterialsScreen());
+      final row = find.text('Usability heuristics explained');
+      expect(find.ancestor(of: row, matching: find.byType(FadeSlideIn)),
+          findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('structure: mouse drag into a section updates placement',
         (tester) async {
       final auth = await _signedIn('u-admin-1', 'admin');

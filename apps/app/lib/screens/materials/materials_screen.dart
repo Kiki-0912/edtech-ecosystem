@@ -210,6 +210,7 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
           isEmpty: _materials.isEmpty,
           empty: EmptyState(
             icon: Icons.video_library_outlined,
+            illustration: IllustrationKind.nothing,
             title: 'No materials yet',
             message: user?.isStudent ?? true
                 ? 'Videos and files your teachers share will appear here.'
@@ -288,12 +289,16 @@ class MaterialList extends StatelessWidget {
       children: [
         for (var i = 0; i < materials.length; i++) ...[
           if (i > 0) const Divider(),
-          _MaterialRow(
-            material: materials[i],
-            canManage: user != null &&
-                (user.isAdmin || materials[i].uploadedBy == user.id),
-            onEdit: () => _edit(context, materials[i]),
-            onDelete: () => _delete(context, materials[i]),
+          FadeSlideIn(
+            delay: AppMotion.delayFor(i),
+            offset: 8,
+            child: _MaterialRow(
+              material: materials[i],
+              canManage: user != null &&
+                  (user.isAdmin || materials[i].uploadedBy == user.id),
+              onEdit: () => _edit(context, materials[i]),
+              onDelete: () => _delete(context, materials[i]),
+            ),
           ),
         ],
       ],

@@ -1200,14 +1200,20 @@ class OfflineStore {
     };
   }
 
-  Future<Map<String, dynamic>> exportStudents({String? courseId}) async {
+  /// [onlyIds] limits the export to those students (a teacher's rosters).
+  Future<Map<String, dynamic>> exportStudents({
+    String? courseId,
+    Set<String>? onlyIds,
+  }) async {
     await _ensureLoaded();
-    final students = courseId == null || courseId.isEmpty
-        ? _students
-        : _students.where((s) {
-            final ids = List<dynamic>.from(s['courseIds'] as List? ?? const []);
-            return ids.contains(courseId);
-          });
+    final students = (courseId == null || courseId.isEmpty
+            ? _students
+            : _students.where((s) {
+                final ids =
+                    List<dynamic>.from(s['courseIds'] as List? ?? const []);
+                return ids.contains(courseId);
+              }))
+        .where((s) => onlyIds == null || onlyIds.contains(s['id']));
     final rows = students
         .map((s) => {
               'name': s['displayName'],
@@ -1223,12 +1229,18 @@ class OfflineStore {
     };
   }
 
+  /// [courseIds] limits the export to those courses (a teacher's own).
   Future<Map<String, dynamic>> exportAttendance({
     String? courseId,
     String? date,
+    Set<String>? courseIds,
   }) async {
     await _ensureLoaded();
-    final records = await getAttendanceRecords(courseId: courseId, date: date);
+    final records = [
+      for (final r
+          in await getAttendanceRecords(courseId: courseId, date: date))
+        if (courseIds == null || courseIds.contains(r['courseId'])) r,
+    ];
     final rows = records
         .map((r) => {
               'id': r['id'],
@@ -1254,13 +1266,18 @@ class OfflineStore {
     };
   }
 
+  /// [courseIds] limits the export to those courses (a teacher's own).
   Future<Map<String, dynamic>> exportNotes({
     String? courseId,
     String? courseCode,
+    Set<String>? courseIds,
   }) async {
     await _ensureLoaded();
-    final notes =
-        await getTeacherNotes(courseId: courseId, courseCode: courseCode);
+    final notes = [
+      for (final n
+          in await getTeacherNotes(courseId: courseId, courseCode: courseCode))
+        if (courseIds == null || courseIds.contains(n['courseId'])) n,
+    ];
     final rows = notes
         .map((n) => {
               'id': n['id'],

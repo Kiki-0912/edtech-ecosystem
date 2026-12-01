@@ -467,8 +467,9 @@ void main() {
     addTearDown(tester.view.reset);
     final auth = await signedIn('teacher');
     // CS 210 is taught by u-teacher-2, not the signed-in u-teacher-1.
+    // Like the API, a teacher cannot even read a course they don't teach.
     await pumpAt(tester, auth, '/courses/c-cs210');
-    expect(find.text('Data Structures'), findsOneWidget);
+    expect(find.text('Data Structures'), findsNothing);
     expect(find.byKey(const Key('assignment-create')), findsNothing);
 
     final admin = await signedIn('admin');

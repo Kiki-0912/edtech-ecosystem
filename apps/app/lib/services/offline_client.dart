@@ -238,6 +238,52 @@ class OfflineClient extends http.BaseClient {
         _course(courseId)?['teacherId'] == caller.id;
   }
 
+  /// Like the API's `readsCourseId`: admins, the course's teacher, and
+  /// enrolled students.
+  Future<bool> _reads(_Caller caller, String? courseId) async {
+    if (courseId == null) return false;
+    if (caller.isAdmin) return true;
+    return (await _readableCourseIds(caller)).contains(courseId);
+  }
+
+  /// Like the API's `visibleStudentIds`: null means every student (admins).
+  Future<Set<String>?> _visibleStudentIds(_Caller caller) async {
+    if (caller.isAdmin) return null;
+    if (caller.role == 'teacher') {
+      return {
+        for (final s in await _store.getStudents())
+          if ((s['courseIds'] as List? ?? const [])
+              .any((id) => _course(id?.toString())?['teacherId'] == caller.id))
+            s['id'] as String,
+      };
+    }
+    return {caller.id};
+  }
+
+  /// Like the API's `toSummary`: a name-only view of a user.
+  static Map<String, dynamic> _summary(Map<String, dynamic> user) => {
+        'id': user['id'],
+        'displayName': user['displayName'],
+        'role': user['role']
+      };
+
+  /// A course as [caller] sees it: non-managers only find themselves in
+  /// `studentIds` (so "am I enrolled?" still works).
+  Future<Map<String, dynamic>> _courseFor(
+      Map<String, dynamic> c, _Caller caller) async {
+    final json = await _courseJson(c);
+    if (_manages(caller, c['id'] as String)) return json;
+    return {
+      ...json,
+      'studentIds': [
+        for (final id in json['studentIds'] as List)
+          if (id == caller.id) id,
+      ],
+    };
+  }
+
+  static const _notEnrolledInCourse = 'You are not enrolled in this course';
+
   /* ============================================
      ROUTING
      ============================================ */
@@ -430,7 +476,7 @@ class OfflineClient extends http.BaseClient {
         'data': [
           for (final c in _courses)
             {
-              ...await _courseJson(c),
+              ...await _courseFor(c, caller),
               'teacherName': _teacherNames[c['teacherId']] ?? 'Unassigned',
               'studentCount': (await _enrolledIds(c['id'] as String)).length,
               'openAssignmentCount':
@@ -446,14 +492,25 @@ class OfflineClient extends http.BaseClient {
     if (course == null) {
       return _fail(404, 'COURSE_NOT_FOUND', 'Course not found');
     }
+    if (!await _reads(caller, courseId)) {
+      return _fail(
+          403,
+          'FORBIDDEN',
+          rest.length == 3 && rest[2] != 'assignments'
+              ? _noCourseAccess
+              : _notEnrolledInCourse);
+    }
+    // Classmates see names only; contact details are for staff.
+    final manages = _manages(caller, courseId);
     if (rest.length == 2) {
       // Same shape as the API's GET /courses/:id.
       final students = await _store.getStudentsByCourse(courseId);
+      final teacher = await _userById(course['teacherId'] as String);
       return _Result(200, {
         'data': {
-          'course': await _courseJson(course),
-          'teacher': await _userById(course['teacherId'] as String),
-          'roster': students,
+          'course': await _courseFor(course, caller),
+          'teacher': teacher == null || manages ? teacher : _summary(teacher),
+          'roster': manages ? students : students.map(_summary).toList(),
           'assignments': await _courseAssignments(courseId, caller),
         },
       });
@@ -466,7 +523,10 @@ class OfflineClient extends http.BaseClient {
       return _Result(200, {'data': await _channelsFor(course)});
     }
     if (rest.length == 3 && rest[2] == 'students') {
-      return _Result(200, {'data': await _store.getStudentsByCourse(courseId)});
+      final students = await _store.getStudentsByCourse(courseId);
+      return _Result(200, {
+        'data': manages ? students : students.map(_summary).toList(),
+      });
     }
     return _notFound('Unknown course route');
   }
@@ -514,6 +574,11 @@ class OfflineClient extends http.BaseClient {
       );
       return _Result(200, {'data': updated});
     }
+    if (rest.length == 2 &&
+        method == 'GET' &&
+        !await _reads(caller, assignment['courseId']?.toString())) {
+      return _fail(403, 'FORBIDDEN', _notEnrolledInCourse);
+    }
     if (rest.length == 2 && method == 'GET' && !_canSee(caller, assignment)) {
       // A student (or another course's teacher) cannot see a draft.
       return _fail(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found');
@@ -524,7 +589,7 @@ class OfflineClient extends http.BaseClient {
       return _Result(200, {
         'data': {
           'assignment': assignment,
-          'course': course == null ? null : await _courseJson(course),
+          'course': course == null ? null : await _courseFor(course, caller),
         },
       });
     }
@@ -655,6 +720,12 @@ class OfflineClient extends http.BaseClient {
     if (student == null) {
       return _fail(404, 'STUDENT_NOT_FOUND', 'Student not found');
     }
+    // Staff may only submit on behalf of students in a course they manage.
+    if (caller.role != 'student' &&
+        !_manages(caller, course?['id']?.toString())) {
+      return _fail(403, 'FORBIDDEN',
+          'You can only submit for students in courses you teach');
+    }
     if (course == null ||
         !(await _enrolledIds(course['id'] as String)).contains(studentId)) {
       return _fail(
@@ -712,7 +783,12 @@ class OfflineClient extends http.BaseClient {
     if (rest.length == 1 && method == 'GET') {
       final students = await _store.getStudents();
       if (caller.role != 'student') {
-        return _Result(200, {'data': students});
+        final visible = await _visibleStudentIds(caller);
+        return _Result(200, {
+          'data': visible == null
+              ? students
+              : students.where((s) => visible.contains(s['id'])).toList(),
+        });
       }
       // Students get only their classmates, as names without contacts.
       final mine = await _readableCourseIds(caller);
@@ -748,6 +824,11 @@ class OfflineClient extends http.BaseClient {
       if (caller.role == 'student' && caller.id != rest[1]) {
         return _fail(
             403, 'FORBIDDEN', 'Students can only view their own record');
+      }
+      final visible = await _visibleStudentIds(caller);
+      if (visible != null && !visible.contains(rest[1])) {
+        return _fail(
+            403, 'FORBIDDEN', 'This student is not on any of your courses');
       }
       final student = await _student(rest[1]);
       return student == null
@@ -821,6 +902,11 @@ class OfflineClient extends http.BaseClient {
     _Caller caller,
   ) async {
     if (method == 'GET') {
+      final visible = await _visibleStudentIds(caller);
+      if (visible != null && !visible.contains(studentId)) {
+        return _fail(
+            403, 'FORBIDDEN', 'You do not have access to this student');
+      }
       return _Result(
           200, {'data': await _store.getStudentDepartments(studentId)});
     }
@@ -870,6 +956,8 @@ class OfflineClient extends http.BaseClient {
         return _Result(200, {'data': await _store.getDepartments()});
       }
       if (rest.length == 3 && rest[2] == 'students') {
+        // Admin only: a department spans every course, with contact details.
+        if (!caller.isAdmin) return _adminOnly();
         return _Result(200, {
           'data': await _store.getStudentsByDepartment(rest[1]),
         });
@@ -1407,6 +1495,13 @@ class OfflineClient extends http.BaseClient {
     if (!_manages(caller, courseId)) {
       return _fail(403, 'FORBIDDEN', _noCourseAccess);
     }
+    // Only students on the course's roster can be marked.
+    if (_course(courseId) == null) {
+      return _fail(400, 'INVALID_REFERENCE', 'Course not found');
+    }
+    if (!(await _enrolledIds(courseId)).contains(studentId)) {
+      return _notEnrolled(studentId);
+    }
     final record = await _store.markAttendance(
       courseId: courseId,
       studentId: studentId,
@@ -1448,6 +1543,12 @@ class OfflineClient extends http.BaseClient {
       return _fail(
           400, 'INVALID_REFERENCE', 'Unknown student: ${unknown['studentId']}');
     }
+    final enrolled = await _enrolledIds(courseId);
+    final outsider =
+        records.where((r) => !enrolled.contains(r['studentId'])).firstOrNull;
+    if (outsider != null) {
+      return _notEnrolled(outsider['studentId'].toString());
+    }
     return _Result(201, {
       'data': await _store.bulkMarkAttendance(
         courseId: courseId,
@@ -1457,6 +1558,11 @@ class OfflineClient extends http.BaseClient {
       ),
     });
   }
+
+  static _Result _notEnrolled(String studentId) => _fail(
+      400,
+      'INVALID_REFERENCE',
+      'Student is not enrolled in this course: $studentId');
 
   /* ============================================
      NOTES
@@ -1470,11 +1576,15 @@ class OfflineClient extends http.BaseClient {
     _Caller caller,
   ) async {
     if (rest.length == 1 && method == 'GET') {
+      // Notes for the courses the caller can read.
+      final notes = await _store.getTeacherNotes(
+        courseId: query['courseId'],
+        courseCode: query['courseCode'],
+      );
+      if (caller.isAdmin) return _Result(200, {'data': notes});
+      final readable = await _readableCourseIds(caller);
       return _Result(200, {
-        'data': await _store.getTeacherNotes(
-          courseId: query['courseId'],
-          courseCode: query['courseCode'],
-        ),
+        'data': notes.where((n) => readable.contains(n['courseId'])).toList(),
       });
     }
     if (rest.length == 1 && method == 'POST') {
@@ -1491,6 +1601,11 @@ class OfflineClient extends http.BaseClient {
           title == null) {
         return _fail(400, 'INVALID_BODY',
             'courseId, bookName, courseCode and title are required');
+      }
+      // Teachers write notes only for courses they teach.
+      if (!_manages(caller, courseId)) {
+        return _fail(
+            403, 'FORBIDDEN', 'You can only add notes to courses you teach');
       }
       if (_course(courseId) == null) {
         return _fail(400, 'INVALID_REFERENCE', 'Course not found');
@@ -1511,7 +1626,13 @@ class OfflineClient extends http.BaseClient {
         .where((n) => n['id'] == rest[1])
         .firstOrNull;
     if (note == null) return _fail(404, 'NOT_FOUND', 'Note not found');
-    if (method == 'GET') return _Result(200, {'data': note});
+    if (method == 'GET') {
+      if (!caller.isAdmin &&
+          !(await _readableCourseIds(caller)).contains(note['courseId'])) {
+        return _fail(403, 'FORBIDDEN', _noCourseAccess);
+      }
+      return _Result(200, {'data': note});
+    }
     // Edits and deletes: the author or an admin.
     if (!caller.isAdmin && note['authorId'] != caller.id) {
       return _fail(403, 'FORBIDDEN', 'Not the author');
@@ -1574,23 +1695,36 @@ class OfflineClient extends http.BaseClient {
       if (!caller.isStaff) {
         return _fail(403, 'FORBIDDEN', 'Admin or teacher only');
       }
+      // Teachers export only their own courses.
+      final courseId = query['courseId'];
+      if (courseId != null &&
+          courseId.isNotEmpty &&
+          !_manages(caller, courseId)) {
+        return _fail(403, 'FORBIDDEN', 'You can only export courses you teach');
+      }
+      final taught = caller.isAdmin ? null : await _readableCourseIds(caller);
       switch (rest[2]) {
         case 'students':
           return _Result(200, {
-            'data': await _store.exportStudents(courseId: query['courseId']),
+            'data': await _store.exportStudents(
+              courseId: courseId,
+              onlyIds: await _visibleStudentIds(caller),
+            ),
           });
         case 'attendance':
           return _Result(200, {
             'data': await _store.exportAttendance(
-              courseId: query['courseId'],
+              courseId: courseId,
               date: query['date'],
+              courseIds: taught,
             ),
           });
         case 'notes':
           return _Result(200, {
             'data': await _store.exportNotes(
-              courseId: query['courseId'],
+              courseId: courseId,
               courseCode: query['courseCode'],
+              courseIds: taught,
             ),
           });
       }
