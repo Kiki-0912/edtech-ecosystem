@@ -394,6 +394,143 @@ void main() {
     });
   });
 
+  group('offline read scope mirrors the API', () {
+    // u-teacher-1 teaches CS 301 (students 1-3); CS 210 belongs to
+    // u-teacher-2, and u-student-4 is enrolled only there.
+    test('teachers read only the courses they teach', () async {
+      await session('u-teacher-1', 'teacher');
+      expect((await call('GET', '/courses/c-cs301')).$1, 200);
+      for (final path in [
+        '/courses/c-cs210',
+        '/courses/c-cs210/assignments',
+        '/courses/c-cs210/students',
+        '/courses/c-cs210/channels',
+      ]) {
+        final (status, json) = await call('GET', path);
+        expect(status, 403, reason: path);
+        expect(json['error']['code'], 'FORBIDDEN', reason: path);
+      }
+      final (status, json) = await call('GET', '/assignments/a3');
+      expect((status, json['error']['code']), (403, 'FORBIDDEN'));
+    });
+
+    test('non-managers see names only and themselves in studentIds', () async {
+      await session('u-student-1', 'student');
+      final (_, detail) = await call('GET', '/courses/c-cs301');
+      final data = detail['data'] as Map<String, dynamic>;
+      expect(data['course']['studentIds'], ['u-student-1']);
+      for (final row in data['roster'] as List) {
+        expect((row as Map).keys.toSet(), {'id', 'displayName', 'role'});
+      }
+      expect((data['teacher'] as Map).containsKey('email'), isFalse);
+      final (_, list) = await call('GET', '/courses');
+      for (final c in list['data'] as List) {
+        expect((c['studentIds'] as List).every((id) => id == 'u-student-1'),
+            isTrue);
+        expect(c['studentCount'], isA<int>());
+      }
+      await session('u-teacher-1', 'teacher');
+      final (_, own) = await call('GET', '/courses/c-cs301');
+      expect((own['data']['course']['studentIds'] as List), hasLength(3));
+      expect((own['data']['roster'] as List).first['email'], isNotNull);
+    });
+
+    test('students are limited to the teacher\'s own rosters', () async {
+      await session('u-teacher-1', 'teacher');
+      final (_, list) = await call('GET', '/students');
+      final ids = {for (final s in list['data'] as List) s['id']};
+      expect(ids, containsAll(['u-student-1', 'u-student-2', 'u-student-3']));
+      expect(ids, isNot(contains('u-student-4')));
+      expect((await call('GET', '/students/u-student-1')).$1, 200);
+      expect((await call('GET', '/students/u-student-4')).$1, 403);
+      expect((await call('GET', '/students/u-student-4/departments')).$1, 403);
+      expect((await call('GET', '/students/u-student-1/departments')).$1, 200);
+      expect((await call('GET', '/departments/dept-cit/students')).$1, 403);
+      await session('u-admin-1', 'admin');
+      expect((await call('GET', '/departments/dept-cit/students')).$1, 200);
+      expect((await call('GET', '/students/u-student-4')).$1, 200);
+    });
+
+    test('notes: written for taught courses, read by readable courses',
+        () async {
+      await session('u-teacher-1', 'teacher');
+      final note = {
+        'courseId': 'c-cs210',
+        'bookName': 'Book',
+        'courseCode': 'CS 210',
+        'title': 'Not mine',
+      };
+      final (status, _) = await call('POST', '/notes', body: note);
+      expect(status, 403);
+      final (_, notes) = await call('GET', '/notes');
+      expect((notes['data'] as List).every((n) => n['courseId'] == 'c-cs301'),
+          isTrue);
+      await session('u-admin-1', 'admin');
+      final (_, all) = await call('GET', '/notes');
+      final other = (all['data'] as List)
+          .firstWhere((n) => n['courseId'] == 'c-cs210') as Map;
+      await session('u-teacher-1', 'teacher');
+      expect((await call('GET', '/notes/${other['id']}')).$1, 403);
+    });
+
+    test('exports cover only the teacher\'s own courses', () async {
+      await session('u-teacher-1', 'teacher');
+      expect((await call('GET', '/excel/export/students?courseId=c-cs210')).$1,
+          403);
+      expect(
+          (await call('GET', '/excel/export/attendance?courseId=c-cs210')).$1,
+          403);
+      final (_, students) = await call('GET', '/excel/export/students');
+      expect(
+          [for (final r in students['data']['rows'] as List) r['rollNumber']],
+          isNot(contains('u-student-4')));
+      final (_, attendance) = await call('GET', '/excel/export/attendance');
+      expect(
+          (attendance['data']['rows'] as List)
+              .every((r) => r['courseId'] == 'c-cs301'),
+          isTrue);
+      final (_, notes) = await call('GET', '/excel/export/notes');
+      expect(
+          (notes['data']['rows'] as List)
+              .every((r) => r['courseId'] == 'c-cs301'),
+          isTrue);
+    });
+
+    test('attendance writes need students on the roster', () async {
+      await session('u-teacher-1', 'teacher');
+      final (one, oneJson) = await call('POST', '/attendance', body: {
+        'courseId': 'c-cs301',
+        'studentId': 'u-student-4',
+        'date': '2026-11-02',
+        'status': 'present',
+      });
+      expect((one, oneJson['error']['code']), (400, 'INVALID_REFERENCE'));
+      final (bulk, bulkJson) = await call('POST', '/attendance/bulk', body: {
+        'courseId': 'c-cs301',
+        'date': '2026-11-02',
+        'records': [
+          {'studentId': 'u-student-1', 'status': 'present'},
+          {'studentId': 'u-student-4', 'status': 'present'},
+        ],
+      });
+      expect((bulk, bulkJson['error']['code']), (400, 'INVALID_REFERENCE'));
+      final (ok, _) = await call('POST', '/attendance', body: {
+        'courseId': 'c-cs301',
+        'studentId': 'u-student-1',
+        'date': '2026-11-02',
+        'status': 'present',
+      });
+      expect(ok, 201);
+    });
+
+    test('staff submit only for courses they manage', () async {
+      await session('u-teacher-2', 'teacher');
+      final (status, json) = await call('POST', '/assignments/a1/submissions',
+          body: {'studentId': 'u-student-1'});
+      expect((status, json['error']['code']), (403, 'FORBIDDEN'));
+    });
+  });
+
   group('offline behaviour matches the API', () {
     test('department enrolment adds instead of moving', () async {
       await session('u-admin-1', 'admin');
