@@ -51,18 +51,24 @@ class _StudentsScreenState extends State<StudentsScreen> {
       var students = results[0] as List<Map<String, dynamic>>;
       if (!user.isAdmin) {
         final ids = courses.map((c) => c.id).toSet();
-        students =
-            students.where((s) => _courseIds(s).any(ids.contains)).toList();
+        students = students
+            .where((s) => _courseIds(s).any(ids.contains))
+            .toList();
       }
       students.sort(
-          (a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
+        (a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()),
+      );
       var departments = const <Map<String, dynamic>>[];
       final memberships = <String, Set<String>>{};
       if (user.isAdmin) {
         departments = await api.getDepartments();
-        final lists = await Future.wait(departments.map((d) => api
-            .getStudentsByDepartment(d['id'].toString())
-            .catchError((_) => <Map<String, dynamic>>[])));
+        final lists = await Future.wait(
+          departments.map(
+            (d) => api
+                .getStudentsByDepartment(d['id'].toString())
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ),
+        );
         for (var i = 0; i < departments.length; i++) {
           for (final s in lists[i]) {
             memberships
@@ -92,7 +98,8 @@ class _StudentsScreenState extends State<StudentsScreen> {
       s['displayName']?.toString() ?? '';
 
   static List<String> _courseIds(Map<String, dynamic> s) => List<String>.from(
-      (s['courseIds'] as List?)?.map((e) => e.toString()) ?? const <String>[]);
+    (s['courseIds'] as List?)?.map((e) => e.toString()) ?? const <String>[],
+  );
 
   List<Map<String, dynamic>> get _filtered {
     final q = _query.trim().toLowerCase();
@@ -101,8 +108,12 @@ class _StudentsScreenState extends State<StudentsScreen> {
         return false;
       }
       if (q.isEmpty) return true;
-      return [s['displayName'], s['email'], s['phone'], s['rollNumber']]
-          .any((v) => (v?.toString().toLowerCase() ?? '').contains(q));
+      return [
+        s['displayName'],
+        s['email'],
+        s['phone'],
+        s['rollNumber'],
+      ].any((v) => (v?.toString().toLowerCase() ?? '').contains(q));
     }).toList();
   }
 
@@ -117,14 +128,17 @@ class _StudentsScreenState extends State<StudentsScreen> {
   /// Puts a student in [departmentId]. A student in exactly one other
   /// department moves; anyone else is added (other departments are kept).
   Future<void> _placeInDepartment(
-      StudentDragData data, String departmentId) async {
+    StudentDragData data,
+    String departmentId,
+  ) async {
     final current = _studentDepartments[data.studentId] ?? const <String>{};
     if (current.contains(departmentId)) {
       showToast(context, '${data.displayName} is already in that department');
       return;
     }
     final from = current.length == 1 ? current.first : null;
-    final code = _departments
+    final code =
+        _departments
             .where((d) => d['id'] == departmentId)
             .firstOrNull?['code'] ??
         'department';
@@ -135,11 +149,12 @@ class _StudentsScreenState extends State<StudentsScreen> {
       );
       if (mounted) {
         showToast(
-            context,
-            from == null
-                ? 'Added ${data.displayName} to $code'
-                : 'Moved ${data.displayName} to $code',
-            kind: ToastKind.success);
+          context,
+          from == null
+              ? 'Added ${data.displayName} to $code'
+              : 'Moved ${data.displayName} to $code',
+          kind: ToastKind.success,
+        );
       }
     } catch (e) {
       if (mounted) showToast(context, friendlyError(e), kind: ToastKind.error);
@@ -164,8 +179,10 @@ class _StudentsScreenState extends State<StudentsScreen> {
     if (saved == true) {
       if (mounted) {
         showToast(
-            context, student == null ? 'Student added' : 'Student updated',
-            kind: ToastKind.success);
+          context,
+          student == null ? 'Student added' : 'Student updated',
+          kind: ToastKind.success,
+        );
       }
       await _load();
     }
@@ -225,8 +242,9 @@ class _StudentsScreenState extends State<StudentsScreen> {
           onPressed: () => showCsvExport(
             context,
             title: 'Export students',
-            load: () => ApiService.instance
-                .exportStudentsToExcel(courseId: _courseFilter),
+            load: () => ApiService.instance.exportStudentsToExcel(
+              courseId: _courseFilter,
+            ),
           ),
           icon: const Icon(Icons.download_rounded, size: 18),
           label: const Text('Export'),
@@ -257,8 +275,10 @@ class _StudentsScreenState extends State<StudentsScreen> {
             ),
             const SizedBox(height: AppSpacing.sm),
             if (admin && _departments.isNotEmpty) ...[
-              Text('DRAG A STUDENT ONTO A DEPARTMENT',
-                  style: context.text.labelSmall),
+              Text(
+                'DRAG A STUDENT ONTO A DEPARTMENT',
+                style: context.text.labelSmall,
+              ),
               const SizedBox(height: AppSpacing.xs),
               Wrap(
                 spacing: AppSpacing.xs,
@@ -272,9 +292,13 @@ class _StudentsScreenState extends State<StudentsScreen> {
                       builder: (context, active) => DropHighlight(
                         active: active,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-                        child: Text(d['code']?.toString() ?? '',
-                            style: context.text.labelMedium),
+                          horizontal: AppSpacing.sm,
+                          vertical: AppSpacing.xs,
+                        ),
+                        child: Text(
+                          d['code']?.toString() ?? '',
+                          style: context.text.labelMedium,
+                        ),
                       ),
                     ),
                 ],
@@ -311,31 +335,36 @@ class _StudentsScreenState extends State<StudentsScreen> {
                 if (wide) _TableHeader(movable: admin),
                 for (var i = 0; i < filtered.length; i++) ...[
                   if (i > 0) const Divider(),
-                  DraggableStudent(
-                    key: Key('students-row-${filtered[i]['id']}'),
-                    enabled: admin && _departments.isNotEmpty,
-                    data: StudentDragData(
-                      studentId: filtered[i]['id'].toString(),
-                      displayName: _name(filtered[i]),
-                    ),
-                    moveTargets: [
-                      for (final d in _departments)
-                        if (!(_studentDepartments[
-                                    filtered[i]['id'].toString()] ??
-                                const <String>{})
-                            .contains(d['id'].toString()))
-                          StudentMoveTarget(
+                  FadeSlideIn(
+                    delay: AppMotion.delayFor(i),
+                    offset: 8,
+                    child: DraggableStudent(
+                      key: Key('students-row-${filtered[i]['id']}'),
+                      enabled: admin && _departments.isNotEmpty,
+                      data: StudentDragData(
+                        studentId: filtered[i]['id'].toString(),
+                        displayName: _name(filtered[i]),
+                      ),
+                      moveTargets: [
+                        for (final d in _departments)
+                          if (!(_studentDepartments[filtered[i]['id']
+                                      .toString()] ??
+                                  const <String>{})
+                              .contains(d['id'].toString()))
+                            StudentMoveTarget(
                               id: d['id'].toString(),
-                              label: '${d['code']} · ${d['name']}'),
-                    ],
-                    onMove: (data, t) => _placeInDepartment(data, t.id),
-                    child: _StudentRow(
-                      student: filtered[i],
-                      courses: _coursesLabel(filtered[i]),
-                      departments: _departmentCodes(filtered[i]),
-                      wide: wide,
-                      onEdit: admin ? () => _openForm(filtered[i]) : null,
-                      onDelete: admin ? () => _delete(filtered[i]) : null,
+                              label: '${d['code']} · ${d['name']}',
+                            ),
+                      ],
+                      onMove: (data, t) => _placeInDepartment(data, t.id),
+                      child: _StudentRow(
+                        student: filtered[i],
+                        courses: _coursesLabel(filtered[i]),
+                        departments: _departmentCodes(filtered[i]),
+                        wide: wide,
+                        onEdit: admin ? () => _openForm(filtered[i]) : null,
+                        onDelete: admin ? () => _delete(filtered[i]) : null,
+                      ),
                     ),
                   ),
                 ],
@@ -359,7 +388,11 @@ class _TableHeader extends StatelessWidget {
     final style = context.text.labelSmall;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.xs),
+        AppSpacing.md,
+        AppSpacing.xs,
+        AppSpacing.md,
+        AppSpacing.xs,
+      ),
       child: Row(
         children: [
           Expanded(flex: 4, child: Text('NAME', style: style)),
@@ -419,9 +452,12 @@ class _StudentRow extends StatelessWidget {
         child: ListRow(
           leading: Avatar(name: name),
           title: name,
-          subtitle: [roll, phone, courses, departments]
-              .where((s) => s.isNotEmpty)
-              .join(' · '),
+          subtitle: [
+            roll,
+            phone,
+            courses,
+            departments,
+          ].where((s) => s.isNotEmpty).join(' · '),
           trailing: menu,
         ),
       );
@@ -429,7 +465,9 @@ class _StudentRow extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -439,9 +477,11 @@ class _StudentRow extends StatelessWidget {
                 Avatar(name: name, size: 32),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: Text(name,
-                      style: context.text.titleSmall,
-                      overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    name,
+                    style: context.text.titleSmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
             ),
@@ -454,18 +494,22 @@ class _StudentRow extends StatelessWidget {
               children: [
                 Text(phone, style: context.text.bodyMedium),
                 if (email.isNotEmpty)
-                  Text(email,
-                      style: context.text.bodySmall,
-                      overflow: TextOverflow.ellipsis),
+                  Text(
+                    email,
+                    style: context.text.bodySmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
               ],
             ),
           ),
           Expanded(
-              flex: 2,
-              child: Text(
-                  departments.isEmpty ? courses : '$courses · $departments',
-                  style: context.text.bodyMedium,
-                  overflow: TextOverflow.ellipsis)),
+            flex: 2,
+            child: Text(
+              departments.isEmpty ? courses : '$courses · $departments',
+              style: context.text.bodyMedium,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           menu,
         ],
       ),
@@ -500,8 +544,9 @@ class _StudentFormState extends State<_StudentForm> {
     _phone = TextEditingController(text: s?['phone']?.toString() ?? '');
     final ids =
         (s?['courseIds'] as List?)?.map((e) => e.toString()) ?? const [];
-    _courseId =
-        ids.where((id) => widget.courses.any((c) => c.id == id)).firstOrNull;
+    _courseId = ids
+        .where((id) => widget.courses.any((c) => c.id == id))
+        .firstOrNull;
   }
 
   @override
@@ -585,12 +630,16 @@ class _StudentFormState extends State<_StudentForm> {
               decoration: const InputDecoration(labelText: 'Course'),
               items: [
                 const DropdownMenuItem<String?>(
-                    value: null, child: Text('None')),
+                  value: null,
+                  child: Text('None'),
+                ),
                 for (final c in widget.courses)
                   DropdownMenuItem<String?>(
                     value: c.id,
-                    child: Text('${c.code} · ${c.title}',
-                        overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      '${c.code} · ${c.title}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
               onChanged: (v) => setState(() => _courseId = v),
@@ -615,12 +664,13 @@ class _StudentFormState extends State<_StudentForm> {
 /// Opens the paste-a-CSV student import form (also used by the admin console).
 /// Returns the API's import result, or null when dismissed.
 Future<Map<String, dynamic>?> showStudentImport(
-        BuildContext context, List<Course> courses) =>
-    showFormSheet<Map<String, dynamic>>(
-      context,
-      title: 'Import students',
-      builder: (_) => _ImportForm(courses: courses),
-    );
+  BuildContext context,
+  List<Course> courses,
+) => showFormSheet<Map<String, dynamic>>(
+  context,
+  title: 'Import students',
+  builder: (_) => _ImportForm(courses: courses),
+);
 
 class _ImportForm extends StatefulWidget {
   const _ImportForm({required this.courses});
@@ -652,8 +702,10 @@ class _ImportFormState extends State<_ImportForm> {
   void initState() {
     super.initState();
     _courseId = widget.courses.firstOrNull?.id;
-    _csv.addListener(() =>
-        setState(() => _rows = parseCsvRecords(_csv.text, aliases: _aliases)));
+    _csv.addListener(
+      () =>
+          setState(() => _rows = parseCsvRecords(_csv.text, aliases: _aliases)),
+    );
   }
 
   @override
@@ -682,10 +734,12 @@ class _ImportFormState extends State<_ImportForm> {
   @override
   Widget build(BuildContext context) {
     final valid = _rows
-        .where((r) =>
-            (r['name'] ?? '').isNotEmpty &&
-            (r['rollNumber'] ?? '').isNotEmpty &&
-            (r['contact'] ?? '').isNotEmpty)
+        .where(
+          (r) =>
+              (r['name'] ?? '').isNotEmpty &&
+              (r['rollNumber'] ?? '').isNotEmpty &&
+              (r['contact'] ?? '').isNotEmpty,
+        )
         .length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -704,9 +758,12 @@ class _ImportFormState extends State<_ImportForm> {
           items: [
             for (final c in widget.courses)
               DropdownMenuItem(
-                  value: c.id,
-                  child: Text('${c.code} · ${c.title}',
-                      overflow: TextOverflow.ellipsis)),
+                value: c.id,
+                child: Text(
+                  '${c.code} · ${c.title}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
           ],
           onChanged: (v) => setState(() => _courseId = v),
         ),
@@ -718,8 +775,7 @@ class _ImportFormState extends State<_ImportForm> {
           maxLines: 10,
           decoration: const InputDecoration(
             labelText: 'CSV',
-            hintText:
-                'name,rollNumber,contact\nAyesha Khan,CIT-2026-010,+923001234567',
+            hintText: 'name,rollNumber,contact\nAyesha Khan,CIT-2026-010,+923001234567',
             alignLabelWithHint: true,
           ),
         ),
@@ -728,7 +784,7 @@ class _ImportFormState extends State<_ImportForm> {
           _rows.isEmpty
               ? 'No rows yet'
               : '$valid of ${_rows.length} rows ready'
-                  '${valid < _rows.length ? ' · rows missing name, roll number or contact will be skipped' : ''}',
+                    '${valid < _rows.length ? ' · rows missing name, roll number or contact will be skipped' : ''}',
           style: context.text.labelMedium,
         ),
         const SizedBox(height: AppSpacing.lg),

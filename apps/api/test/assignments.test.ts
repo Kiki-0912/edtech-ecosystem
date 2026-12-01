@@ -297,7 +297,8 @@ describe("drafts", () => {
 
     // Course assignment list.
     assert.ok(!ids((await call("GET", "/courses/c-001/assignments", "student")).json()).includes(draft.id));
-    assert.ok(!ids((await call("GET", "/courses/c-001/assignments", "otherTeacher")).json()).includes(draft.id));
+    // Teachers of other courses can't read this course at all.
+    assert.equal((await call("GET", "/courses/c-001/assignments", "otherTeacher")).statusCode, 403);
     assert.ok(ids((await call("GET", "/courses/c-001/assignments", "teacher")).json()).includes(draft.id));
     assert.ok(ids((await call("GET", "/courses/c-001/assignments", "admin")).json()).includes(draft.id));
 
@@ -314,7 +315,7 @@ describe("drafts", () => {
     const studentRead = await call("GET", `/assignments/${draft.id}`, "student");
     assert.equal(studentRead.statusCode, 404);
     assert.equal(studentRead.json().error.code, "ASSIGNMENT_NOT_FOUND");
-    assert.equal((await call("GET", `/assignments/${draft.id}`, "otherTeacher")).statusCode, 404);
+    assert.equal((await call("GET", `/assignments/${draft.id}`, "otherTeacher")).statusCode, 403);
     assert.equal((await call("GET", `/assignments/${draft.id}`, "teacher")).statusCode, 200);
     assert.equal((await call("GET", `/assignments/${draft.id}`, "admin")).statusCode, 200);
 
